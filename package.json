@@ -1,0 +1,29 @@
+{
+  "name": "campusly",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "start": "node server/index.mjs",
+    "test": "node --test tests/*.test.js",
+    "test:browser": "node scripts/verify-browser.mjs",
+    "test:accounts": "node scripts/verify-auth-browser.mjs"
+  },
+  "dependencies": {
+    "google-auth-library": "^11.3.4",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.0.1",
+    "playwright": "^1.65.1",
+    "vite": "^6.0.5"
+  }
+}

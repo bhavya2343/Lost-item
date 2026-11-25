@@ -1,0 +1,10 @@
+{
+  "date": "2026-11-20T17:45:22.354Z",
+  "findings": [
+    "The real local app displays a disabled Google button and clear pending setup status, with no fake signed-in user. Desktop and mobile have no overflow.",
+    "With an isolated test identity, rejected credentials stay signed out; successful server verification sets an HttpOnly session and displays the profile/menu. Guest bookmarks do not enter the signed-in account.",
+    "The test session and personal bookmark restore after reload. Sign-out invalidates the session and restores guest data; signing back into the same test account restores its own bookmark. Mobile profile has no overflow."
+  ],
+  "errors": [],
+  "liveGoogleLogin": "Requires the user-owned Google Web client ID; Google was simulated only in an isolated test server."
+}

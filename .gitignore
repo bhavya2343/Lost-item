@@ -1,0 +1,10 @@
+node_modules/
+.npm-cache/
+dist/
+.env
+.env.local
+.env.*
+!.env.example
+
+# Private database files
+server/data/*.sqlite*

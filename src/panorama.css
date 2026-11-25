@@ -1,0 +1,82 @@
+.panoramic-hero {
+  min-height: 350px;
+  isolation: isolate;
+  background: #d6deca;
+  border-color: #d5ddd0;
+  border-radius: 16px;
+}
+.campus-panorama, .panorama-shade { position: absolute; inset: 0; width: 100%; height: 100%; }
+.campus-panorama { object-fit: cover; object-position: 65% 55%; }
+.panorama-shade {
+  background: linear-gradient(90deg, rgba(23, 46, 36, .94) 0%, rgba(28, 50, 39, .87) 24%, rgba(32, 52, 40, .36) 53%, rgba(36, 50, 39, .04) 75%), linear-gradient(0deg, rgba(24, 45, 35, .26), transparent 40%);
+}
+.panoramic-hero .hero-copy { padding: 37px 36px 33px; max-width: 54%; }
+.panoramic-hero h2 { color: #fffdf3; font-size: 48px; line-height: 1.14; letter-spacing: -2px; }
+.panoramic-hero .hero-eyebrow { color: #d0ddc1; letter-spacing: 1.6px; font-size: 8px; margin-bottom: 21px; }
+.panoramic-hero .hero-eyebrow > span { background: #c5d7ad; }
+.panoramic-hero .hero-copy > p { color: #dde5d5; font-size: 12px; margin: 17px 0 21px; }
+.panoramic-hero .button.primary { background: #f5f2e6; color: #33503a; border-color: #f5f2e6; font-size: 11px; padding: 11px 16px; }
+.panoramic-hero .button.primary:hover { background: #fffdf5; }
+.panoramic-hero .hero-footnote { color: #becfb1; font-size: 8px; gap: 7px; margin-top: 20px; }
+.panorama-view-label { position: absolute; top: 23px; right: 24px; display: flex; align-items: center; gap: 6px; background: rgba(255, 255, 244, .86); border: 1px solid #fff9; padding: 7px 9px; border-radius: 5px; color: #60705a; font-size: 7px; letter-spacing: 1px; backdrop-filter: blur(8px); }
+.panorama-location { position: absolute; top: 41%; right: 20%; display: flex; align-items: center; gap: 9px; padding: 10px 12px; background: #fffdf4f0; color: #455842; border: 1px solid #fff8; border-radius: 9px; font-size: 10px; font-weight: 600; box-shadow: 0 5px 20px #2f453021; backdrop-filter: blur(8px); }
+.panorama-location:hover { background: #fffef9; transform: translateY(-1px); }
+.panorama-location small { display: block; font-size: 7px; font-weight: 400; color: #798674; margin-top: 4px; }
+.panorama-pin { display: grid; place-items: center; width: 31px; height: 31px; border: 1px solid #d7e2cb; background: #edf2e4; color: #6d8658; border-radius: 50%; }
+.panorama-location > svg { color: #8c9e7a; margin-left: 3px; }
+.panorama-location:after { content: ''; position: absolute; top: calc(100% + 7px); left: 25px; width: 7px; height: 7px; background: #eaf1df; outline: 4px solid #f5fae838; border-radius: 50%; }
+.panorama-compass { position: absolute; right: 29px; top: 75px; width: 40px; height: 48px; background: #fffdf0d9; border: 1px solid #fff7; border-radius: 20px; color: #677b59; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 6px; }
+.panorama-compass svg { transform: rotate(-21deg); width: 16px; height: 16px; }
+.panorama-map-button { position: absolute; bottom: 21px; right: 23px; padding: 5px; width: 131px; background: #fffdf2e8; border: 1px solid #f6f8ec; border-radius: 8px; box-shadow: 0 5px 18px #34492d17; }
+.panorama-map-button > div { height: 66px; overflow: hidden; border-radius: 4px; border: 1px solid #dce4d2; }
+.panorama-map-button > span { display: flex; align-items: center; justify-content: space-between; gap: 3px; padding: 7px 3px 3px; font-size: 8px; color: #697f58; }
+.panorama-map-button:hover { background: #fffef8; }
+.panorama-caption { position: absolute; bottom: 23px; right: 174px; color: #eff4e7; text-shadow: 0 1px 4px #3b503f; font-size: 7px; letter-spacing: .2px; }
+.map-preview .map-controls, .full-map .map-controls { border-radius: 20px; padding: 3px; box-shadow: 0 3px 14px #50684415; }
+.map-preview .map-controls button, .full-map .map-controls button { border-radius: 50%; border: 0; }
+.map-preview .map-controls button + button, .full-map .map-controls button + button { border-top: 0; }
+.destination-chips button { border-radius: 20px; padding: 10px 15px; }
+.destination-chips button.active { box-shadow: 0 2px 7px #547c3810; }
+
+@media (min-width: 1550px) {
+  .panoramic-hero { min-height: 390px; }
+  .panoramic-hero .hero-copy { padding: 42px 43px; }
+  .panoramic-hero h2 { font-size: 56px; }
+  .panoramic-hero .hero-copy > p { font-size: 14px; }
+  .panoramic-hero .hero-eyebrow { font-size: 9px; }
+  .panoramic-hero .hero-footnote { font-size: 9px; }
+  .panorama-location { font-size: 12px; padding: 12px 15px; }
+  .panorama-location small { font-size: 9px; }
+  .panorama-map-button { width: 151px; bottom: 25px; right: 28px; }
+  .panorama-map-button > div { height: 81px; }
+  .panorama-map-button > span { font-size: 9px; }
+  .panorama-caption { right: 199px; bottom: 25px; font-size: 8px; }
+}
+@media (max-width: 1050px) {
+  .panoramic-hero .hero-copy { padding: 34px 29px; max-width: 60%; }
+  .panoramic-hero h2 { font-size: 42px; }
+  .panorama-location { right: 5%; top: 42%; }
+  .panorama-location small { display: none; }
+  .panorama-caption { display: none; }
+}
+@media (max-width: 520px) {
+  .panoramic-hero { min-height: 371px; }
+  .campus-panorama { object-position: 70% 50%; }
+  .panorama-shade { background: linear-gradient(90deg, #173026ef, #1b3528be 45%, #29463525), linear-gradient(0deg, #213b2e88, transparent 45%); }
+  .panoramic-hero .hero-copy { padding: 27px 22px; max-width: 100%; }
+  .panoramic-hero h2 { font-size: 39px; }
+  .panoramic-hero .hero-eyebrow { font-size: 6px; letter-spacing: 1px; margin-bottom: 21px; }
+  .panoramic-hero .hero-copy > p { font-size: 11px; margin: 16px 0 21px; }
+  .panoramic-hero .button.primary { font-size: 10px; padding: 10px 12px; }
+  .panoramic-hero .hero-footnote { font-size: 7px; line-height: 1.7; margin-top: 19px; max-width: 183px; }
+  .panorama-view-label { top: 19px; right: 15px; font-size: 5px; padding: 5px 6px; letter-spacing: .6px; }
+  .panorama-compass { right: 18px; top: 54px; width: 31px; height: 37px; }
+  .panorama-location { top: auto; bottom: 25px; right: 18px; padding: 7px 8px; gap: 6px; font-size: 8px; }
+  .panorama-location:after { display: none; }
+  .panorama-pin { width: 24px; height: 24px; }
+  .panorama-pin svg { width: 15px; }
+  .panorama-map-button { bottom: 73px; right: 18px; width: 94px; padding: 4px; }
+  .panorama-map-button > div { height: 49px; }
+  .panorama-map-button > span { font-size: 6px; padding: 6px 2px 2px; }
+  .panorama-map-button > span > svg { width: 10px; }
+}

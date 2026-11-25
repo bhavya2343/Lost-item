@@ -1,0 +1,180 @@
+import { randomBytes, randomUUID, createHash, timingSafeEqual } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { OAuth2Client } from 'google-auth-library';
+
+const SESSION_LIFETIME = 7 * 24 * 60 * 60 * 1000;
+const CHALLENGE_LIFETIME = 10 * 60 * 1000;
+export const LOCAL_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173', 'http://127.0.0.1:4173'];
+const randomToken = () => randomBytes(32).toString('base64url');
+const digest = value => createHash('sha256').update(value).digest('hex');
+const equal = (a, b) => {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const left = Buffer.from(a), right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+};
+const validClientId = value => /^\d+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(value);
+
+export function createGoogleVerifier(clientId) {
+  const client = new OAuth2Client(clientId);
+  return async credential => {
+    let timer;
+    try {
+      const ticket = await Promise.race([
+        client.verifyIdToken({ idToken: credential, audience: clientId }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Google verification timed out')), 15000); timer.unref?.(); }),
+      ]);
+      return ticket.getPayload();
+    } finally { clearTimeout(timer); }
+  };
+}
+
+function cookies(request) {
+  const result = {};
+  for (const part of (request.headers.cookie || '').split(';')) {
+    const separator = part.indexOf('=');
+    if (separator > 0) result[part.slice(0, separator).trim()] = part.slice(separator + 1).trim();
+  }
+  return result;
+}
+
+async function jsonBody(request) {
+  if (!/^application\/json(?:;|$)/i.test(request.headers['content-type'] || '')) throw Object.assign(new Error('Expected a JSON request.'), { status: 415 });
+  let body = '', size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 16 * 1024) throw Object.assign(new Error('Sign-in request is too large.'), { status: 413 });
+    body += chunk;
+  }
+  try { return JSON.parse(body); } catch { throw Object.assign(new Error('Invalid sign-in request.'), { status: 400 }); }
+}
+
+function profilePicture(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && (url.hostname === 'googleusercontent.com' || url.hostname.endsWith('.googleusercontent.com')) ? url.href : null;
+  } catch { return null; }
+}
+
+export function createAuthService({ clientId = '', origins = LOCAL_ORIGINS, databasePath = resolve('server/data/accounts.sqlite'), verifyToken, now = Date.now } = {}) {
+  clientId = clientId.trim();
+  const enabled = validClientId(clientId);
+  const allowedOrigins = new Set(origins.map(origin => {
+    const url = new URL(origin.trim());
+    if (url.origin !== origin.trim()) throw new Error('AUTH_ORIGINS must contain origins without paths or trailing slashes.');
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error('Authentication requires HTTPS outside localhost.');
+    return url.origin;
+  }));
+  const allowedHosts = new Set([...allowedOrigins].map(origin => new URL(origin).host));
+  const secure = [...allowedOrigins].some(origin => origin.startsWith('https:'));
+  const sessionCookie = secure ? '__Host-campusly_session' : 'campusly_session';
+  const challengeCookie = secure ? '__Host-campusly_challenge' : 'campusly_challenge';
+  if (databasePath !== ':memory:') mkdirSync(dirname(databasePath), { recursive: true });
+  const db = new DatabaseSync(databasePath);
+  db.exec(`PRAGMA foreign_keys = ON;
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY, google_sub TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL, email TEXT NOT NULL, picture TEXT,
+      created_at INTEGER NOT NULL, last_login_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+      csrf_token TEXT NOT NULL, expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS login_challenges (
+      token_hash TEXT PRIMARY KEY, csrf_hash TEXT NOT NULL,
+      nonce TEXT NOT NULL, expires_at INTEGER NOT NULL
+    );`);
+  const verify = verifyToken || createGoogleVerifier(clientId);
+  const attempts = new Map();
+  const cookie = (name, value, seconds) => `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${secure ? '; Secure' : ''}`;
+  function send(response, status, data, setCookies = []) {
+    response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...(setCookies.length ? { 'Set-Cookie': setCookies } : {}) });
+    response.end(JSON.stringify(data));
+  }
+  function getSession(request) {
+    const token = cookies(request)[sessionCookie];
+    if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return null;
+    return db.prepare(`SELECT sessions.token_hash, sessions.csrf_token, sessions.expires_at, users.*
+      FROM sessions JOIN users ON users.id = sessions.user_id
+      WHERE token_hash = ? AND expires_at > ?`).get(digest(token), now()) || null;
+  }
+  const publicUser = user => ({ id: user.id, name: user.name, email: user.email, picture: user.picture, joinedAt: new Date(user.created_at).toISOString(), provider: 'google' });
+  function rateLimited(request) {
+    const key = request.socket.remoteAddress || 'local';
+    const time = now(), previous = attempts.get(key);
+    for (const [address, value] of attempts) if (value.until < time) attempts.delete(address);
+    if (!previous || previous.until < time) { attempts.set(key, { count: 1, until: time + 60000 }); return false; }
+    previous.count++;
+    return previous.count > 30;
+  }
+
+  async function handle(request, response, next) {
+    const path = (request.url || '').split('?')[0];
+    if (!path.startsWith('/api/auth/')) { if (next) next(); return false; }
+    try {
+      if (!allowedHosts.has(request.headers.host)) { send(response, 403, { error: 'This address is not enabled for accounts.' }); return true; }
+      if (request.method === 'POST' && !allowedOrigins.has(request.headers.origin)) { send(response, 403, { error: 'This sign-in request came from an unexpected website.' }); return true; }
+      if (request.method === 'GET' && path === '/api/auth/config') {
+        send(response, 200, { enabled, clientId: enabled ? clientId : null }); return true;
+      }
+      if (request.method === 'GET' && path === '/api/auth/session') {
+        const session = getSession(request);
+        send(response, 200, { user: session ? publicUser(session) : null, csrfToken: session?.csrf_token || null }); return true;
+      }
+      if (request.method === 'GET' && path === '/api/auth/challenge') {
+        if (!enabled) { send(response, 503, { error: 'Google sign-in setup is pending.' }); return true; }
+        if (rateLimited(request)) { send(response, 429, { error: 'Too many sign-in attempts. Try again in a minute.' }); return true; }
+        const token = randomToken(), csrfToken = randomToken(), nonce = randomToken();
+        db.prepare('DELETE FROM login_challenges WHERE expires_at <= ?').run(now());
+        db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now());
+        db.prepare('INSERT INTO login_challenges VALUES (?, ?, ?, ?)').run(digest(token), digest(csrfToken), nonce, now() + CHALLENGE_LIFETIME);
+        send(response, 200, { csrfToken, nonce }, [cookie(challengeCookie, token, CHALLENGE_LIFETIME / 1000)]); return true;
+      }
+      if (request.method === 'POST' && path === '/api/auth/google') {
+        if (!enabled) { send(response, 503, { error: 'Google sign-in setup is pending.' }); return true; }
+        if (rateLimited(request)) { send(response, 429, { error: 'Too many sign-in attempts. Try again in a minute.' }); return true; }
+        const token = cookies(request)[challengeCookie];
+        const csrfToken = request.headers['x-csrf-token'];
+        const challenge = token && /^[a-zA-Z0-9_-]{43}$/.test(token) ? db.prepare('SELECT * FROM login_challenges WHERE token_hash = ? AND expires_at > ?').get(digest(token), now()) : null;
+        if (!challenge || typeof csrfToken !== 'string' || !equal(challenge.csrf_hash, digest(csrfToken))) { send(response, 403, { error: 'Your sign-in request expired. Please try again.' }); return true; }
+        const body = await jsonBody(request);
+        if (typeof body?.credential !== 'string' || body.credential.length < 20 || body.credential.length > 12000) { send(response, 400, { error: 'Google did not return a valid sign-in response.' }); return true; }
+        // Consume before awaiting Google verification: parallel requests cannot reuse this challenge.
+        const consumed = db.prepare('DELETE FROM login_challenges WHERE token_hash = ?').run(challenge.token_hash);
+        if (consumed.changes !== 1) { send(response, 403, { error: 'Your sign-in request expired. Please try again.' }); return true; }
+        let payload;
+        try { payload = await verify(body.credential); } catch { send(response, 401, { error: 'Google sign-in could not be verified. Please try again.' }, [cookie(challengeCookie, '', 0)]); return true; }
+        const issuerValid = ['accounts.google.com', 'https://accounts.google.com'].includes(payload?.iss);
+        const audienceValid = payload?.aud === clientId;
+        if (!issuerValid || !audienceValid || !Number.isFinite(payload?.exp) || payload.exp * 1000 <= now() || !equal(payload?.nonce, challenge.nonce) || payload?.email_verified !== true || typeof payload?.sub !== 'string' || !payload.sub || typeof payload?.email !== 'string' || payload.email.length > 320) {
+          send(response, 401, { error: 'Google sign-in could not be verified. Please try again.' }, [cookie(challengeCookie, '', 0)]); return true;
+        }
+        const time = now();
+        const name = typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim().slice(0, 120) : 'Campusly member';
+        db.prepare(`INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(google_sub) DO UPDATE SET name=excluded.name, email=excluded.email,
+          picture=excluded.picture, last_login_at=excluded.last_login_at`).run(randomUUID(), payload.sub, name, payload.email, profilePicture(payload.picture), time, time);
+        const user = db.prepare('SELECT * FROM users WHERE google_sub = ?').get(payload.sub);
+        const previous = getSession(request);
+        if (previous) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(previous.token_hash);
+        const sessionToken = randomToken(), sessionCsrf = randomToken();
+        db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(digest(sessionToken), user.id, sessionCsrf, time + SESSION_LIFETIME);
+        send(response, 200, { user: publicUser(user), csrfToken: sessionCsrf }, [cookie(sessionCookie, sessionToken, SESSION_LIFETIME / 1000), cookie(challengeCookie, '', 0)]); return true;
+      }
+      if (request.method === 'POST' && path === '/api/auth/logout') {
+        const session = getSession(request);
+        if (session && !equal(session.csrf_token, request.headers['x-csrf-token'])) { send(response, 403, { error: 'Please refresh the page and try signing out again.' }); return true; }
+        if (session) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(session.token_hash);
+        send(response, 200, { user: null }, [cookie(sessionCookie, '', 0), cookie(challengeCookie, '', 0)]); return true;
+      }
+      send(response, 404, { error: 'Account endpoint not found.' }); return true;
+    } catch (error) {
+      send(response, error.status || 500, { error: error.status ? error.message : 'The account service is temporarily unavailable. Please try again.' });
+      return true;
+    }
+  }
+  return { handle, close: () => db.close() };
+}

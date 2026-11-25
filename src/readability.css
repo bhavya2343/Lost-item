@@ -1,0 +1,50 @@
+/* Keep supporting text readable and make compound search fields show focus. */
+.global-search:focus-within,
+.inline-search:focus-within {
+  outline: 2px solid #89ae73;
+  outline-offset: 3px;
+}
+
+.page-heading p, .section-heading p, .quick-action p,
+.item-card p, .item-date, .item-date > span,
+.place-card > p, .place-meta, .place-hours,
+.popular-place p, .quiet-text, .form-intro,
+.detail-description, .detail-line, .faq-card details p,
+.note-card p, .update-card p, .results-label,
+.results-label > span, .search-result small,
+.selected-place p, .campus-label small {
+  color: #697b60;
+}
+.preview-note, .sample-banner, .community-note,
+.hero-copy > p, .hero-footnote, .hero-eyebrow {
+  color: #627653;
+}
+.text-link { color: #5d7c46; }
+.global-search input::placeholder,
+.inline-search input::placeholder { color: #77876d; }
+.main-footer, .sidebar-footer { color: #738568; }
+
+@media (min-width: 761px) {
+  .nav-item { font-size: 13px; }
+  .topbar-breadcrumb, .global-search input { font-size: 12px; }
+  .page-heading p { font-size: 12px; }
+  .quick-action h3, .popular-place h3 { font-size: 12px; }
+  .quick-action p, .popular-place p { font-size: 9px; }
+  .section-heading h2 { font-size: 15px; }
+  .section-heading p, .text-link { font-size: 10px; }
+  .item-card.small h3 { font-size: 11px; }
+  .item-card.small p { font-size: 9px; }
+  .item-card.small .item-date { font-size: 8px; }
+  .main-footer { font-size: 9px; }
+}
+@media (max-width: 520px) {
+  .page-heading p { font-size: 11px; }
+  .quick-action h3 { font-size: 11px; }
+  .quick-action p, .section-heading p { font-size: 9px; }
+  .item-card h3, .item-card.small h3 { font-size: 11px; }
+  .item-card p, .item-card.small p { font-size: 9px; }
+  .item-card .item-date, .item-card.small .item-date { font-size: 8px; }
+  .popular-place h3 { font-size: 10px; }
+  .popular-place p { font-size: 8px; }
+  .form-field input, .form-field select, .form-field textarea { font-size: 12px; }
+}

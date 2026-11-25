@@ -1,0 +1,74 @@
+{
+  "date": "2026-11-20T17:52:37.096Z",
+  "findings": [
+    "Desktop overview loads the local LPU illustration and 45 numbered hotspots without overflow.",
+    "All 50 reference blocks are searchable; Architecture has dated details without invented directions, and Computer Science highlights Block 34.",
+    "Gate to Library draws a 1,074 m mapped route; zoom, fit, fullscreen and Escape work.",
+    "Satellite imagery: 1 loaded tiles.",
+    "Repeated zoom, tooltip, and map-view changes complete without Leaflet teardown errors.",
+    "Unconnected destinations remove the route and offer Google Maps.",
+    "Simulated geolocation handles denial and routes from an on-campus coordinate.",
+    "Block search selects Central Library and bookmarks persist after reload.",
+    "Native report dialog compresses a photo, saves a report, restores it, and marks it reunited.",
+    "390px mobile overview, navigation, map and lost-and-found have no horizontal overflow."
+  ],
+  "errors": [],
+  "requestFailures": [
+    {
+      "url": "http://127.0.0.1:5173/api/auth/config",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/auth/session",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/15/13385/23274",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/15/13385/23275",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/15/13387/23274",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/15/13386/23273",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/15/13386/23276",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/15/13385/23273",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/15/13385/23276",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/15/13387/23276",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/auth/config",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/auth/session",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/auth/config",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/auth/session",
+      "error": "net::ERR_ABORTED"
+    }
+  ]
+}

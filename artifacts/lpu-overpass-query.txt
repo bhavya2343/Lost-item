@@ -1,0 +1,1 @@
+[out:json][timeout:35];nwr["amenity"="university"]["name"~"Lovely",i];out tags center geom;
