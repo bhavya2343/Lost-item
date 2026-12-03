@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Crosshair, Layers, Maximize2, Minus, Plus, X } from 'lucide-react';
 import { geography, places, getPlace, campus, buildingRecords } from './data.js';
 import IllustratedMap from './IllustratedMap.jsx';
+import GoogleCampusMap from './GoogleCampusMap.jsx';
 
 const SW = campus.bounds[0], NE = campus.bounds[1];
 const centreLat = (SW[0] + NE[0]) / 2;
@@ -48,7 +49,7 @@ function GeographicMap({ selected = 'library', onSelect, onBuilding, buildingNot
     import('leaflet').then(module => {
       if (cancelled) return;
       const L = module.default; LRef.current = L;
-      const map = L.map(container.current, { zoomControl: false, attributionControl: true, zoomAnimation: false, markerZoomAnimation: false, fadeAnimation: false, zoomSnap: .25, minZoom: 14, maxZoom: 20, scrollWheelZoom: !compact, maxBounds: L.latLngBounds(campus.bounds).pad(.65) }).fitBounds(campus.bounds, { padding: [22, 22] });
+      const map = L.map(container.current, { zoomControl: false, attributionControl: true, zoomAnimation: false, markerZoomAnimation: false, fadeAnimation: false, zoomSnap: .25, minZoom: 15, maxZoom: 20, scrollWheelZoom: !compact, maxBounds: L.latLngBounds(campus.bounds).pad(.08), maxBoundsViscosity: .85 }).fitBounds(campus.bounds, { padding: [22, 22] });
       mapRef.current = map;
       map.createPane('campusGeography').style.zIndex = 350;
       map.attributionControl.setPrefix(false); map.attributionControl.addAttribution('<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>');
@@ -157,11 +158,11 @@ export default function LpuMap(props) {
   useEffect(() => { if (props.route) setMode('campus'); }, [props.route]);
   useEffect(() => { if (props.selectedReference) setMode('illustrated'); }, [props.selectedReference]);
   useEffect(() => {
-    if (previousSelected.current !== props.selected && !props.selectedReference && !props.compact) setMode('campus');
+    if (previousSelected.current !== props.selected && !props.selectedReference && !props.compact && mode === 'illustrated') setMode('campus');
     previousSelected.current = props.selected;
-  }, [props.selected, props.selectedReference, props.compact]);
+  }, [props.selected, props.selectedReference, props.compact, mode]);
   return <div className={`map-view-shell ${props.compact ? 'compact' : ''}`}>
-    <div className="map-view-switch" role="group" aria-label="Map view">{[['illustrated', 'Illustrated'], ['campus', 'Campus'], ['satellite', 'Satellite']].map(([id, label]) => <button key={id} className={mode === id ? 'active' : ''} aria-pressed={mode === id} onClick={() => setMode(id)}>{label}</button>)}</div>
-    {mode === 'illustrated' ? <IllustratedMap {...props} /> : <GeographicMap {...props} mode={mode} onModeChange={setMode} />}
+    <div className="map-view-switch" role="group" aria-label="Map view">{[['illustrated', 'Illustrated'], ['campus', 'Campus'], ['satellite', 'Satellite'], ['google', 'Google Maps']].map(([id, label]) => <button key={id} className={mode === id ? 'active' : ''} aria-pressed={mode === id} onClick={() => setMode(id)}>{label}</button>)}</div>
+    {mode === 'illustrated' ? <IllustratedMap {...props} /> : mode === 'google' ? <GoogleCampusMap {...props} /> : <GeographicMap {...props} mode={mode} onModeChange={setMode} />}
   </div>;
 }

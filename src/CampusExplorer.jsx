@@ -18,7 +18,7 @@ export default function CampusExplorer({ selected, selectedReference, onReferenc
   const selectedBlock = getReferenceBlock(selectedReference);
   const indexResults = referenceBlocks.filter(b => matchesReference(b, room?.query || query) && (category === 'All' || b.category === category));
   function clearRoute() { setRoute(null); setRouteAttempted(false); }
-  function choosePlace(id) { setViewMode('campus'); onSelect(id); }
+  function choosePlace(id) { setViewMode(v => (v === 'illustrated' ? 'campus' : v)); onSelect(id); }
   function chooseReference(id) { setViewMode('illustrated'); onReferenceSelect(id); }
   function plan(id) { choosePlace(id); setTab('route'); }
   const renderIndex = entries => <div className="reference-results">{entries.map(b => <article key={b.id} className={`explorer-place ${b.id === selectedReference ? 'active' : ''}`}><button className="explorer-place-select" onClick={() => chooseReference(b.id)}><span className="reference-block-number">{b.block}</span><span><strong>{b.name}</strong><small>Block {b.block} · {b.category}</small></span><ChevronRight size={15} /></button><div className="explorer-place-actions"><button onClick={() => onReferenceDetails(b.id)}>Block information</button>{getPlace(b.placeId) && <button onClick={() => plan(b.placeId)}><Navigation size={12} />Directory route</button>}</div></article>)}</div>;
