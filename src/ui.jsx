@@ -62,7 +62,7 @@ async function readPhoto(file) {
   return canvas.toDataURL('image/jpeg', .78);
 }
 
-function ReportForm({ initialType = 'Lost', shared = false, onSubmit }) {
+function ReportForm({ initialType = 'Lost', shared = false, categories = itemCategories, allowPhotoUploads = true, onSubmit }) {
   const [type, setType] = useState(initialType);
   const [photo, setPhoto] = useState('');
   const [error, setError] = useState('');
@@ -96,10 +96,10 @@ function ReportForm({ initialType = 'Lost', shared = false, onSubmit }) {
     <p className="form-intro">{type === 'Lost' ? 'Tell us what you’re looking for. Every detail helps.' : 'Found something? Help it find its way home.'}</p>
     <div className="segmented"><button type="button" className={type === 'Lost' ? 'active' : ''} onClick={() => setType('Lost')}>I lost something</button><button type="button" className={type === 'Found' ? 'active' : ''} onClick={() => setType('Found')}>I found something</button></div>
     <label className="form-field">Item name<input name="title" placeholder="e.g. Blue backpack" minLength={3} maxLength={70} required /></label>
-    <div className="form-row"><label className="form-field">Category<select name="category" required>{itemCategories.map(c => <option key={c}>{c}</option>)}</select></label><label className="form-field">{type === 'Lost' ? 'Last seen at' : 'Found at'}<select name="location" required>{places.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div>
+    <div className="form-row"><label className="form-field">Category<select name="category" required>{categories.map(c => <option key={c}>{c}</option>)}</select></label><label className="form-field">{type === 'Lost' ? 'Last seen at' : 'Found at'}<select name="location" required>{places.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div>
     <label className="form-field">Date<input name="date" type="date" required max={today()} defaultValue={today()} /></label>
     <label className="form-field">A few helpful details<textarea name="description" rows={4} placeholder="Colour, brand, and where you last saw it. Keep personal information out of the description." minLength={10} maxLength={1000} required /></label>
-    <label className="upload-field"><Upload size={19} /><span>{uploading ? 'Preparing your photo…' : photo ? 'Photo added — choose a different one' : 'Add a photo (optional)'}<small>JPG, PNG, or WebP · up to 5 MB</small></span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={async e => { const file = e.target.files?.[0]; if (!file) return; setUploading(true); setError(''); try { setPhoto(await readPhoto(file)); } catch (err) { setError(err.message); } finally { setUploading(false); } }} /></label>
+    {allowPhotoUploads && <label className="upload-field"><Upload size={19} /><span>{uploading ? 'Preparing your photo…' : photo ? 'Photo added — choose a different one' : 'Add a photo (optional)'}<small>JPG, PNG, or WebP · up to 5 MB</small></span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={async e => { const file = e.target.files?.[0]; if (!file) return; setUploading(true); setError(''); try { setPhoto(await readPhoto(file)); } catch (err) { setError(err.message); } finally { setUploading(false); } }} /></label>}
     {photo && <img className="photo-preview" src={photo} alt="Your selected item" />}{error && <p className="form-error" role="alert">{error}</p>}
     <div className="preview-note"><ShieldCheck size={16} /><span>{shared ? 'An admin will review your report. Its details and photo will be public if approved.' : 'This report will be saved in this browser for your own reference.'}</span></div>
     <Action type="submit" disabled={uploading || submitting} className="full-width">{submitting ? 'Saving…' : shared ? 'Submit for review' : 'Save report'}<ArrowRight size={16} /></Action>

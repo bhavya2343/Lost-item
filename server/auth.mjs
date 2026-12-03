@@ -2,10 +2,10 @@ import { randomBytes, randomUUID, createHash, timingSafeEqual } from 'node:crypt
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { OAuth2Client } from 'google-auth-library';
 import { createReportRoutes } from './reports.mjs';
+import { initAdminStore, createAdminRoutes } from './admin.mjs';
+import { OAuth2Client } from 'google-auth-library';
 
-const SESSION_LIFETIME = 7 * 24 * 60 * 60 * 1000;
 const CHALLENGE_LIFETIME = 10 * 60 * 1000;
 export const LOCAL_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173', 'http://127.0.0.1:4173'];
 const randomToken = () => randomBytes(32).toString('base64url');
@@ -83,7 +83,8 @@ export function createAuthService({ clientId = '', origins = LOCAL_ORIGINS, data
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY, google_sub TEXT NOT NULL UNIQUE,
       name TEXT NOT NULL, email TEXT NOT NULL, picture TEXT,
-      created_at INTEGER NOT NULL, last_login_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL, last_login_at INTEGER NOT NULL,
+      suspended INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
@@ -96,6 +97,10 @@ export function createAuthService({ clientId = '', origins = LOCAL_ORIGINS, data
     CREATE TABLE IF NOT EXISTS google_workspace_accounts (
       user_id TEXT PRIMARY KEY REFERENCES users(id), email TEXT NOT NULL
     );`);
+  const userCols = db.prepare('PRAGMA table_info(users)').all().map(col => col.name);
+  if (!userCols.includes('suspended')) db.exec('ALTER TABLE users ADD COLUMN suspended INTEGER NOT NULL DEFAULT 0');
+
+  const store = initAdminStore({ db, now });
   const workspaceEmail = db.prepare('SELECT email FROM google_workspace_accounts WHERE user_id = ?');
   const setWorkspaceEmail = db.prepare('INSERT INTO google_workspace_accounts VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET email = excluded.email');
   const clearWorkspaceEmail = db.prepare('DELETE FROM google_workspace_accounts WHERE user_id = ?');
@@ -105,39 +110,64 @@ export function createAuthService({ clientId = '', origins = LOCAL_ORIGINS, data
   function send(response, status, data, setCookies = []) {
     response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...(setCookies.length ? { 'Set-Cookie': setCookies } : {}) });
     response.end(JSON.stringify(data));
+    return true;
   }
   function getSession(request) {
     const token = cookies(request)[sessionCookie];
     if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return null;
     return db.prepare(`SELECT sessions.token_hash, sessions.csrf_token, sessions.expires_at, users.*
       FROM sessions JOIN users ON users.id = sessions.user_id
-      WHERE token_hash = ? AND expires_at > ?`).get(digest(token), now()) || null;
+      WHERE token_hash = ? AND expires_at > ? AND users.suspended = 0`).get(digest(token), now()) || null;
   }
-  function isAdmin(user) {
-    const email = user?.email.toLowerCase();
+  function getRole(user) {
+    if (!enabled || !user || user.suspended) return null;
+    const email = user.email.toLowerCase();
     // Google is authoritative for Gmail and for Workspace identities with a verified hosted-domain claim.
-    return enabled && adminAddresses.has(email) && (email.endsWith('@gmail.com') || workspaceEmail.get(user.id)?.email === email);
+    if (!(email.endsWith('@gmail.com') || workspaceEmail.get(user.id)?.email === email)) return null;
+    if (adminAddresses.has(email)) return 'admin';
+    return store.getDbRole(email);
   }
+  const isAdmin = user => {
+    const role = getRole(user);
+    return role === 'admin' || role === 'moderator';
+  };
   const validCsrf = (session, request) => equal(session?.csrf_token, request.headers['x-csrf-token']);
-  const publicUser = user => ({ id: user.id, name: user.name, email: user.email, picture: user.picture, joinedAt: new Date(user.created_at).toISOString(), provider: 'google', isAdmin: isAdmin(user) });
-  const reports = createReportRoutes({ db, enabled: enabled && adminAddresses.size > 0, getSession, isAdmin, validCsrf, send, jsonBody, now });
+  const publicUser = user => {
+    const role = getRole(user) || 'user';
+    return {
+      id: user.id, name: user.name, email: user.email, picture: user.picture,
+      joinedAt: new Date(user.created_at).toISOString(), provider: 'google',
+      isAdmin: role === 'admin' || role === 'moderator',
+      role,
+      isSuperAdmin: enabled && adminAddresses.has(user.email.toLowerCase()) && role === 'admin',
+    };
+  };
+  const reportsEnabled = enabled && (adminAddresses.size > 0 || store.hasRoles());
+  const reports = createReportRoutes({ db, enabled: reportsEnabled, store, getSession, getRole, isAdmin, validCsrf, send, jsonBody, now });
+  const adminRoutes = createAdminRoutes({ db, store, enabled, adminAddresses, getSession, getRole, validCsrf, send, jsonBody, now, databasePath, clientId, origins: [...allowedOrigins], secure });
   function rateLimited(request) {
     const key = request.socket.remoteAddress || 'local';
     const time = now(), previous = attempts.get(key);
     for (const [address, value] of attempts) if (value.until < time) attempts.delete(address);
     if (!previous || previous.until < time) { attempts.set(key, { count: 1, until: time + 60000 }); return false; }
     previous.count++;
-    return previous.count > 30;
+    return previous.count > store.getRateLimit();
   }
 
   async function handle(request, response, next) {
     const path = (request.url || '').split('?')[0];
-    const reportPath = path === '/api/reports' || path.startsWith('/api/reports/') || path.startsWith('/api/admin/');
-    if (!path.startsWith('/api/auth/') && !reportPath) { if (next) next(); return false; }
+    const reportPath = path === '/api/reports' || path.startsWith('/api/reports/') || path === '/api/admin/reports' || path.startsWith('/api/admin/reports/');
+    const adminOrSitePath = path === '/api/site' || path === '/api/complaints' || path.startsWith('/api/complaints/') || path.startsWith('/api/admin/');
+    if (!path.startsWith('/api/auth/') && !reportPath && !adminOrSitePath) { if (next) next(); return false; }
     try {
       if (!allowedHosts.has(request.headers.host)) { send(response, 403, { error: 'This address is not enabled for accounts.' }); return true; }
       if (request.method === 'POST' && !allowedOrigins.has(request.headers.origin)) { send(response, 403, { error: 'This request came from an unexpected website.' }); return true; }
       if (reportPath) { await reports(request, response, path); return true; }
+      if (adminOrSitePath) {
+        if (await adminRoutes(request, response, path)) return true;
+        send(response, 404, { error: 'Admin endpoint not found.' });
+        return true;
+      }
       if (request.method === 'GET' && path === '/api/auth/config') {
         send(response, 200, { enabled, clientId: enabled ? clientId : null }); return true;
       }
@@ -175,17 +205,23 @@ export function createAuthService({ clientId = '', origins = LOCAL_ORIGINS, data
         }
         const time = now();
         const name = typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim().slice(0, 120) : 'Campusly member';
-        db.prepare(`INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?)
+        db.prepare(`INSERT INTO users (id, google_sub, name, email, picture, created_at, last_login_at, suspended) VALUES (?, ?, ?, ?, ?, ?, ?, 0)
           ON CONFLICT(google_sub) DO UPDATE SET name=excluded.name, email=excluded.email,
           picture=excluded.picture, last_login_at=excluded.last_login_at`).run(randomUUID(), payload.sub, name, payload.email, profilePicture(payload.picture), time, time);
         const user = db.prepare('SELECT * FROM users WHERE google_sub = ?').get(payload.sub);
+        if (user.suspended) {
+          send(response, 403, { error: 'This account has been suspended by an administrator.' }, [cookie(challengeCookie, '', 0)]);
+          return true;
+        }
         if (typeof payload.hd === 'string' && payload.hd.trim()) setWorkspaceEmail.run(user.id, user.email.toLowerCase());
         else clearWorkspaceEmail.run(user.id);
         const previous = getSession(request);
         if (previous) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(previous.token_hash);
         const sessionToken = randomToken(), sessionCsrf = randomToken();
-        db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(digest(sessionToken), user.id, sessionCsrf, time + SESSION_LIFETIME);
-        send(response, 200, { user: publicUser(user), csrfToken: sessionCsrf }, [cookie(sessionCookie, sessionToken, SESSION_LIFETIME / 1000), cookie(challengeCookie, '', 0)]); return true;
+        const sessionLifetime = store.getSessionLifetimeMs();
+        db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(digest(sessionToken), user.id, sessionCsrf, time + sessionLifetime);
+        store.logActivity({ actorEmail: user.email, actorRole: getRole(user) || 'user', action: 'auth.login', targetType: 'user', targetId: user.id });
+        send(response, 200, { user: publicUser(user), csrfToken: sessionCsrf }, [cookie(sessionCookie, sessionToken, Math.floor(sessionLifetime / 1000)), cookie(challengeCookie, '', 0)]); return true;
       }
       if (request.method === 'POST' && path === '/api/auth/logout') {
         const session = getSession(request);
@@ -195,7 +231,7 @@ export function createAuthService({ clientId = '', origins = LOCAL_ORIGINS, data
       }
       send(response, 404, { error: 'Account endpoint not found.' }); return true;
     } catch (error) {
-      send(response, error.status || 500, { error: error.status ? error.message : 'The account service is temporarily unavailable. Please try again.' });
+      if (!response.headersSent) send(response, error.status || 500, { error: error.status ? error.message : 'The account service is temporarily unavailable. Please try again.' });
       return true;
     }
   }
