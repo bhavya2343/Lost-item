@@ -24,17 +24,34 @@ function getService() {
   return globalThis.__campuslyAuthService;
 }
 
+function normalizeRequestUrl(request) {
+  const url = new URL(request.url || '/', 'http://localhost');
+  const rewrittenPath = url.searchParams.get('__path');
+  if (rewrittenPath) {
+    url.searchParams.delete('__path');
+    const qs = url.searchParams.toString();
+    const cleanPath = rewrittenPath.startsWith('/') ? rewrittenPath : `/${rewrittenPath}`;
+    return qs ? `${cleanPath}?${qs}` : cleanPath;
+  }
+  return request.url || '/';
+}
+
 export default async function handler(request, response) {
-  const path = (request.url || '').split('?')[0];
+  const effectiveUrl = normalizeRequestUrl(request);
+  const path = effectiveUrl.split('?')[0];
   if (request.method === 'GET' && path === '/api/health') {
     response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     response.end(JSON.stringify({
       ok: true,
       engine: (process.env.DATABASE_URL || process.env.POSTGRES_URL) ? 'postgres' : 'sqlite',
+      googleConfigured: Boolean((process.env.GOOGLE_CLIENT_ID || '').trim()),
     }));
     return;
   }
-  const handled = await getService().handle(request, response);
+  const forwardedRequest = effectiveUrl === request.url
+    ? request
+    : new Proxy(request, { get: (target, prop) => (prop === 'url' ? effectiveUrl : Reflect.get(target, prop, target)) });
+  const handled = await getService().handle(forwardedRequest, response);
   if (!handled && !response.headersSent) {
     response.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
     response.end(JSON.stringify({ error: 'API endpoint not found.' }));

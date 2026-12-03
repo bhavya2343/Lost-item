@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createDb, POSTGRES_SCHEMA, translatePlaceholders } from '../server/db.mjs';
 import { createAuthService } from '../server/auth.mjs';
-import vercelHandler from '../api/[...route].mjs';
+import vercelHandler from '../api/index.mjs';
 
 test('translatePlaceholders converts ? outside single quotes to $1, $2, ...', () => {
   assert.equal(
@@ -69,12 +69,20 @@ test('auth service accepts Vercel pre-parsed request.body and vercel handler ser
   assert.equal(statusCode, 201);
   assert.equal(JSON.parse(bodyText).complaint.subject, 'Broken map pin');
 
-  // Verify Vercel catch-all handler health route
+  // Verify Vercel handler health route and rewritten __path routing
   let hStatus, hBody = '';
   await vercelHandler(
-    { method: 'GET', url: '/api/health', headers: {} },
+    { method: 'GET', url: '/api/index?__path=/api/health', headers: {} },
     { headersSent: false, writeHead(c) { hStatus = c; this.headersSent = true; }, end(c) { hBody += c || ''; } },
   );
   assert.equal(hStatus, 200);
   assert.equal(JSON.parse(hBody).ok, true);
+
+  let cfgStatus, cfgBody = '';
+  await vercelHandler(
+    { method: 'GET', url: '/api/index?__path=/api/auth/config', headers: { host: 'localhost:5173' } },
+    { headersSent: false, writeHead(c) { cfgStatus = c; this.headersSent = true; }, end(c) { cfgBody += c || ''; } },
+  );
+  assert.equal(cfgStatus, 200);
+  assert.equal(JSON.parse(cfgBody).enabled, false);
 });
