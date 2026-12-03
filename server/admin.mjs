@@ -83,7 +83,9 @@ export function createAdminStore({ db, now }) {
     const settings = Object.fromEntries(Object.entries(all).filter(([key]) => PUBLIC_SETTING_KEYS.has(key)));
     const catRows = await db.all('SELECT name, active FROM categories ORDER BY sort_order ASC, name ASC');
     const categories = catRows.filter(c => c.active).map(c => c.name);
-    const notifications = await db.all('SELECT id, title, message, level, created_at FROM notifications WHERE active = 1 ORDER BY created_at DESC LIMIT 10');
+    const notifications = await db.all(
+      "SELECT id, title, message, level, kind, report_id, created_at FROM notifications WHERE active = 1 AND audience = 'all' AND kind = 'announcement' ORDER BY created_at DESC LIMIT 10",
+    );
     const content = await db.all('SELECT key, title, body, updated_at FROM content_blocks ORDER BY key ASC');
     const mapOverrides = await db.all('SELECT place_id, status, note, updated_at FROM map_overrides');
     return { settings, categories: categories.length ? categories : itemCategories, notifications, content, mapOverrides };
@@ -103,8 +105,28 @@ export function createAdminStore({ db, now }) {
     );
   }
 
+  async function createNotification({ title, message, level = 'info', kind = 'announcement', audience = 'all', userId = null, reportId = null, createdBy = 'system' }) {
+    const id = randomUUID();
+    const time = now();
+    await db.run(
+      'INSERT INTO notifications (id, title, message, level, kind, audience, user_id, report_id, active, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
+      id,
+      String(title).slice(0, 120),
+      String(message).slice(0, 300),
+      NOTIFICATION_LEVELS.includes(level) ? level : 'info',
+      String(kind).slice(0, 32),
+      audience === 'user' ? 'user' : 'all',
+      userId,
+      reportId,
+      String(createdBy).slice(0, 320),
+      time,
+    );
+    return { id, title, message, level, kind, audience, report_id: reportId, active: true, created_at: time };
+  }
+
   return {
     seed,
+    createNotification,
     getDbRole: async email => (await db.get('SELECT role FROM admin_roles WHERE email = ?', email))?.role || null,
     hasRoles: async () => (await db.get('SELECT 1 AS ok FROM admin_roles LIMIT 1')) != null,
     isCategoryAllowed: async name => typeof name === 'string' && Boolean(await db.get('SELECT 1 AS ok FROM categories WHERE name = ? AND active = 1', name)),
@@ -136,6 +158,24 @@ export function createAdminRoutes({ db, store, enabled, adminAddresses, getSessi
 
     if (method === 'GET' && path === '/api/site') {
       return send(response, 200, await store.getPublicSiteData());
+    }
+
+    if (method === 'GET' && path === '/api/notifications') {
+      const rows = session
+        ? await db.all(
+            `SELECT id, title, message, level, kind, audience, report_id, created_at
+            FROM notifications
+            WHERE active = 1 AND (audience = 'all' OR (audience = 'user' AND user_id = ?))
+            ORDER BY created_at DESC LIMIT 60`,
+            session.id,
+          )
+        : await db.all(
+            `SELECT id, title, message, level, kind, audience, report_id, created_at
+            FROM notifications
+            WHERE active = 1 AND audience = 'all'
+            ORDER BY created_at DESC LIMIT 60`,
+          );
+      return send(response, 200, { notifications: rows });
     }
 
     if (method === 'GET' && path === '/api/complaints/mine') {
@@ -324,14 +364,26 @@ export function createAdminRoutes({ db, store, enabled, adminAddresses, getSessi
         status, resolutionNote, auth.session.email, now(), complaintMatch[1],
       );
       if (!res.changes) return err(response, 404, 'Complaint not found.');
+      const updated = await db.get('SELECT * FROM complaints WHERE id = ?', complaintMatch[1]);
+      if (updated?.user_id) {
+        await store.createNotification({
+          title: `Complaint ${status.replace('_', ' ')}: ${updated.subject}`,
+          message: resolutionNote || 'A moderator updated your complaint.',
+          level: status === 'resolved' ? 'info' : 'warning',
+          kind: 'report_status',
+          audience: 'user',
+          userId: updated.user_id,
+          createdBy: auth.session.email,
+        });
+      }
       await store.logActivity({ actorEmail: auth.session.email, actorRole: auth.role, action: `complaint.${status}`, targetType: 'complaint', targetId: complaintMatch[1], details: resolutionNote });
-      return send(response, 200, { complaint: await db.get('SELECT * FROM complaints WHERE id = ?', complaintMatch[1]) });
+      return send(response, 200, { complaint: updated });
     }
 
     if (method === 'GET' && path === '/api/admin/notifications') {
       const auth = await requireStaff(request, response);
       if (!auth) return true;
-      const notifications = (await db.all('SELECT * FROM notifications ORDER BY created_at DESC')).map(n => ({ ...n, active: Boolean(n.active) }));
+      const notifications = (await db.all("SELECT * FROM notifications WHERE audience = 'all' ORDER BY created_at DESC LIMIT 80")).map(n => ({ ...n, active: Boolean(n.active) }));
       return send(response, 200, { notifications });
     }
 

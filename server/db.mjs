@@ -103,6 +103,10 @@ CREATE TABLE IF NOT EXISTS notifications (
   title TEXT NOT NULL,
   message TEXT NOT NULL,
   level TEXT NOT NULL DEFAULT 'info' CHECK(level IN ('info', 'warning', 'urgent')),
+  kind TEXT NOT NULL DEFAULT 'announcement',
+  audience TEXT NOT NULL DEFAULT 'all',
+  user_id TEXT,
+  report_id TEXT,
   active INTEGER NOT NULL DEFAULT 1,
   created_by TEXT NOT NULL DEFAULT '',
   created_at BIGINT NOT NULL
@@ -176,6 +180,13 @@ export function createDb({ databaseUrl = '', databasePath = resolve('server/data
       engine: 'postgres',
       async init() {
         await pool.query(POSTGRES_SCHEMA);
+        await pool.query(`
+          ALTER TABLE notifications ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'announcement';
+          ALTER TABLE notifications ADD COLUMN IF NOT EXISTS audience TEXT NOT NULL DEFAULT 'all';
+          ALTER TABLE notifications ADD COLUMN IF NOT EXISTS user_id TEXT;
+          ALTER TABLE notifications ADD COLUMN IF NOT EXISTS report_id TEXT;
+          CREATE INDEX IF NOT EXISTS notifications_feed ON notifications(active, audience, created_at DESC);
+        `);
       },
       async exec(sql) {
         await pool.query(sql);
@@ -224,6 +235,12 @@ export function createDb({ databaseUrl = '', databasePath = resolve('server/data
       db.exec(SQLITE_SCHEMA);
       const cols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
       if (!cols.includes('suspended')) db.exec('ALTER TABLE users ADD COLUMN suspended INTEGER NOT NULL DEFAULT 0');
+      const notifCols = db.prepare('PRAGMA table_info(notifications)').all().map(c => c.name);
+      if (!notifCols.includes('kind')) db.exec("ALTER TABLE notifications ADD COLUMN kind TEXT NOT NULL DEFAULT 'announcement'");
+      if (!notifCols.includes('audience')) db.exec("ALTER TABLE notifications ADD COLUMN audience TEXT NOT NULL DEFAULT 'all'");
+      if (!notifCols.includes('user_id')) db.exec('ALTER TABLE notifications ADD COLUMN user_id TEXT');
+      if (!notifCols.includes('report_id')) db.exec('ALTER TABLE notifications ADD COLUMN report_id TEXT');
+      db.exec('CREATE INDEX IF NOT EXISTS notifications_feed ON notifications(active, audience, created_at DESC);');
     },
     async exec(sql) {
       const db = await openSqlite();

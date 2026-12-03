@@ -162,7 +162,7 @@ export function createAuthService({
   async function handle(request, response, next) {
     const path = (request.url || '').split('?')[0];
     const reportPath = path === '/api/reports' || path.startsWith('/api/reports/') || path === '/api/admin/reports' || path.startsWith('/api/admin/reports/');
-    const adminOrSitePath = path === '/api/site' || path === '/api/complaints' || path.startsWith('/api/complaints/') || path.startsWith('/api/admin/');
+    const adminOrSitePath = path === '/api/site' || path === '/api/notifications' || path === '/api/complaints' || path.startsWith('/api/complaints/') || path.startsWith('/api/admin/');
     if (!path.startsWith('/api/auth/') && !reportPath && !adminOrSitePath) { if (next) next(); return false; }
     try {
       await readyPromise;

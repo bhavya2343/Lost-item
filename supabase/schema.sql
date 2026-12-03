@@ -81,10 +81,16 @@ CREATE TABLE IF NOT EXISTS notifications (
   title TEXT NOT NULL,
   message TEXT NOT NULL,
   level TEXT NOT NULL DEFAULT 'info' CHECK(level IN ('info', 'warning', 'urgent')),
+  kind TEXT NOT NULL DEFAULT 'announcement',
+  audience TEXT NOT NULL DEFAULT 'all',
+  user_id TEXT,
+  report_id TEXT,
   active INTEGER NOT NULL DEFAULT 1,
   created_by TEXT NOT NULL DEFAULT '',
   created_at BIGINT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS notifications_feed ON notifications(active, audience, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS categories (
   name TEXT PRIMARY KEY,

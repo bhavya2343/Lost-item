@@ -186,3 +186,44 @@ test('complaints, notifications, categories, content, map overrides, settings, l
   const logs = (await (await admin.get('/api/admin/logs')).json()).logs;
   assert.ok(logs.length >= 5);
 });
+
+test('notification center serves public Lost & Found notifications to all visitors and keeps personal updates private', async t => {
+  const app = await createApp(t);
+  const admin = await app.signIn({ sub: 'super-1', name: 'Super Admin', email: 'super@example.test', hd: 'example.test' });
+  const student = await app.signIn({ sub: 'stu-3', name: 'Student Three', email: 'stu3@gmail.com' });
+  const other = await app.signIn({ sub: 'stu-4', name: 'Student Four', email: 'stu4@gmail.com' });
+
+  const id = crypto.randomUUID();
+  const created = await student.post('/api/reports', {
+    id, type: 'Found', title: 'Silver scientific calculator',
+    description: 'Found near Block 34 exam hall.', category: 'Electronics',
+    location: 'library', date: '2026-12-01', photo: '',
+  });
+  assert.equal(created.status, 201);
+
+  // Guest visitor does not see pending or private notifications yet
+  let guestFeed = (await (await app.request('/api/notifications')).json()).notifications;
+  assert.equal(guestFeed.some(n => n.report_id === id), false);
+
+  // Student sees their own "Submitted for review" update; other user does not
+  let studentFeed = (await (await student.get('/api/notifications')).json()).notifications;
+  assert.equal(studentFeed.some(n => n.kind === 'report_status' && n.report_id === id), true);
+  let otherFeed = (await (await other.get('/api/notifications')).json()).notifications;
+  assert.equal(otherFeed.some(n => n.report_id === id), false);
+
+  // Admin approves report -> public Lost & Found notification appears for signed-out visitors
+  assert.equal((await admin.post(`/api/admin/reports/${id}`, { status: 'approved', previousStatus: 'pending' })).status, 200);
+  guestFeed = (await (await app.request('/api/notifications')).json()).notifications;
+  assert.equal(guestFeed.some(n => n.kind === 'item_published' && n.report_id === id && /Silver scientific calculator/.test(n.title)), true);
+  assert.doesNotMatch(JSON.stringify(guestFeed), /stu3@gmail\.com|user_id/);
+
+  // Student marks item reunited -> public reunion notification appears
+  assert.equal((await student.post(`/api/reports/${id}/reunite`, {})).status, 200);
+  guestFeed = (await (await app.request('/api/notifications')).json()).notifications;
+  assert.equal(guestFeed.some(n => n.kind === 'item_reunited' && n.report_id === id), true);
+
+  // Admin deletes report -> linked notifications removed
+  assert.equal((await admin.post(`/api/admin/reports/${id}/delete`, {})).status, 200);
+  guestFeed = (await (await app.request('/api/notifications')).json()).notifications;
+  assert.equal(guestFeed.some(n => n.report_id === id), false);
+});

@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createAuthService, LOCAL_ORIGINS } from '../server/auth.mjs';
 
 function resolveOrigins() {
@@ -18,7 +20,7 @@ function getService() {
       adminEmails: process.env.ADMIN_EMAILS || '',
       origins: resolveOrigins(),
       databaseUrl: process.env.DATABASE_URL || process.env.POSTGRES_URL || '',
-      databasePath: process.env.AUTH_DATABASE_PATH || '/tmp/campusly.sqlite',
+      databasePath: process.env.AUTH_DATABASE_PATH || join(tmpdir(), 'campusly.sqlite'),
     });
   }
   return globalThis.__campuslyAuthService;

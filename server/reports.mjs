@@ -120,6 +120,29 @@ export function createReportRoutes({ db, isReportsEnabled, store, getSession, ge
       const saved = await db.get(`SELECT ${fields}, owner_id FROM item_reports WHERE id = ?`, row.id);
       if (!saved || saved.owner_id !== session.id) return error(409, 'That report could not be saved. Open a new report and try again.');
       await store?.logActivity({ actorEmail: session.email, actorRole: role || 'user', action: 'report.submitted', targetType: 'report', targetId: row.id, details: `${row.type}: ${row.title}` });
+      const placeName = getPlace(row.location)?.name || 'Campus';
+      if (initialStatus === 'approved') {
+        await store?.createNotification({
+          title: `${row.type} item: ${row.title}`,
+          message: `${placeName} · ${row.category}`,
+          level: row.type === 'Found' ? 'info' : 'warning',
+          kind: 'item_published',
+          audience: 'all',
+          reportId: row.id,
+          createdBy: session.email,
+        });
+      } else {
+        await store?.createNotification({
+          title: `Submitted for review: ${row.title}`,
+          message: `Your ${row.type.toLowerCase()} report at ${placeName} is awaiting moderator approval.`,
+          level: 'info',
+          kind: 'report_status',
+          audience: 'user',
+          userId: session.id,
+          reportId: row.id,
+          createdBy: session.email,
+        });
+      }
       return send(response, 201, { report: serialize(saved) });
     }
 
@@ -127,8 +150,20 @@ export function createReportRoutes({ db, isReportsEnabled, store, getSession, ge
     if (ownId) {
       const updated = await db.run('UPDATE item_reports SET resolved = 1 WHERE id = ? AND owner_id = ?', ownId, session.id);
       if (!updated.changes) return error(404, 'Report not found.');
+      const reunited = await db.get(`SELECT ${fields}, owner_id FROM item_reports WHERE id = ?`, ownId);
       await store?.logActivity({ actorEmail: session.email, actorRole: role || 'user', action: 'report.reunited_by_owner', targetType: 'report', targetId: ownId });
-      return send(response, 200, { report: serialize(await db.get(`SELECT ${fields}, owner_id FROM item_reports WHERE id = ?`, ownId)) });
+      if (reunited?.status === 'approved') {
+        await store?.createNotification({
+          title: `Reunited: ${reunited.title}`,
+          message: `Marked as reunited at ${getPlace(reunited.location)?.name || 'Campus'}.`,
+          level: 'info',
+          kind: 'item_reunited',
+          audience: 'all',
+          reportId: ownId,
+          createdBy: session.email,
+        });
+      }
+      return send(response, 200, { report: serialize(reunited) });
     }
 
     const editId = /^\/api\/admin\/reports\/([^/]+)\/edit$/.exec(path)?.[1];
@@ -153,8 +188,18 @@ export function createReportRoutes({ db, isReportsEnabled, store, getSession, ge
       if (!(await isAdmin(activeSession)) || !validCsrf(activeSession, request)) return error(403, 'Refresh the page and try again.');
       const res = await db.run('UPDATE item_reports SET resolved = 1, reviewed_by = ?, reviewed_at = ? WHERE id = ? AND resolved = 0', activeSession.id, now(), adminReuniteId);
       if (!res.changes) return error(409, 'Report not found or already reunited.');
+      const updated = await db.get(`SELECT ${adminFields} FROM item_reports r LEFT JOIN users u ON u.id = r.owner_id WHERE r.id = ?`, adminReuniteId);
       await store?.logActivity({ actorEmail: activeSession.email, actorRole: (await getRole?.(activeSession)) || 'admin', action: 'report.reunited_by_admin', targetType: 'report', targetId: adminReuniteId });
-      return send(response, 200, { report: serializeAdmin(await db.get(`SELECT ${adminFields} FROM item_reports r LEFT JOIN users u ON u.id = r.owner_id WHERE r.id = ?`, adminReuniteId)) });
+      await store?.createNotification({
+        title: `Reunited: ${updated.title}`,
+        message: `Marked as reunited at ${getPlace(updated.location)?.name || 'Campus'}.`,
+        level: 'info',
+        kind: 'item_reunited',
+        audience: 'all',
+        reportId: adminReuniteId,
+        createdBy: activeSession.email,
+      });
+      return send(response, 200, { report: serializeAdmin(updated) });
     }
 
     const deleteId = /^\/api\/admin\/reports\/([^/]+)\/delete$/.exec(path)?.[1];
@@ -164,6 +209,7 @@ export function createReportRoutes({ db, isReportsEnabled, store, getSession, ge
       if (activeRole !== 'admin' || !validCsrf(activeSession, request)) return error(403, 'Only admins can permanently delete reports.');
       const current = await db.get(`SELECT ${fields}, owner_id FROM item_reports WHERE id = ?`, deleteId);
       if (!current) return error(404, 'Report not found.');
+      await db.run('DELETE FROM notifications WHERE report_id = ?', deleteId);
       await db.run('DELETE FROM item_reports WHERE id = ?', deleteId);
       await store?.logActivity({ actorEmail: activeSession.email, actorRole: activeRole, action: 'report.deleted', targetType: 'report', targetId: deleteId, details: current.title });
       return send(response, 200, { deleted: deleteId });
@@ -182,6 +228,40 @@ export function createReportRoutes({ db, isReportsEnabled, store, getSession, ge
         : { changes: 0 };
       if (!res.changes) return error(409, 'This report changed. Reload the queue before reviewing it.');
       await store?.logActivity({ actorEmail: activeSession.email, actorRole: (await getRole?.(activeSession)) || 'admin', action: `report.${body.status}`, targetType: 'report', targetId: reviewId, details: current.title });
+      const placeName = getPlace(current.location)?.name || 'Campus';
+      if (body.status === 'approved') {
+        await store?.createNotification({
+          title: `${current.type} item: ${current.title}`,
+          message: `${placeName} · ${current.category}`,
+          level: current.type === 'Found' ? 'info' : 'warning',
+          kind: 'item_published',
+          audience: 'all',
+          reportId: reviewId,
+          createdBy: activeSession.email,
+        });
+        await store?.createNotification({
+          title: `Report published: ${current.title}`,
+          message: `Your ${current.type.toLowerCase()} report is now visible on Lost & found.`,
+          level: 'info',
+          kind: 'report_status',
+          audience: 'user',
+          userId: current.owner_id,
+          reportId: reviewId,
+          createdBy: activeSession.email,
+        });
+      } else {
+        await db.run("UPDATE notifications SET active = 0 WHERE report_id = ? AND audience = 'all'", reviewId);
+        await store?.createNotification({
+          title: `Report hidden: ${current.title}`,
+          message: `A moderator hid this report from the public Lost & found board.`,
+          level: 'warning',
+          kind: 'report_status',
+          audience: 'user',
+          userId: current.owner_id,
+          reportId: reviewId,
+          createdBy: activeSession.email,
+        });
+      }
       return send(response, 200, { report: serializeAdmin(await db.get(`SELECT ${adminFields} FROM item_reports r LEFT JOIN users u ON u.id = r.owner_id WHERE r.id = ?`, reviewId)) });
     }
     return error(404, 'Report endpoint not found.');

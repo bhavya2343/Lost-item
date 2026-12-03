@@ -7,6 +7,7 @@ import { ItemArt } from './Illustrations.jsx';
 import { AuthProvider, useAuth, accountStorageKey, accountRequest } from './auth.jsx';
 import { AccountButton, AccountPage, SignInDialog } from './Account.jsx';
 import { AdminPanel } from './AdminPanel.jsx';
+import { NotificationBell, NotificationsPage, buildNotificationFeed } from './NotificationCenter.jsx';
 import { useStored, Icon, Action, LinkButton, Empty, Modal, PlaceCard, ItemCard, ReportForm } from './ui.jsx';
 import { campus, geography, sources, places, featuredPlaces, matchesPlace, seedItems, itemCategories, getPlace, findRoute, googleDirections, formatDate, validReports, itemLocation, getBuilding, metres } from './data.js';
 
@@ -19,6 +20,7 @@ const pageInfo = {
   reports: ['Your reports, together.', 'Check the status of your item reports and review your recovery notes.', FileText, 'My reports'],
   help: ['A helping hand, right here.', 'Useful university links and a little guidance for campus life.', CircleHelp, 'Help & support'],
   account: ['A place for your campus life.', 'Your profile, saved places, and personal reports.', Users, 'My account'],
+  notifications: ['Notification center', 'Live Lost & found item updates, reunions, and campus alerts for everyone.', Bell, 'Notifications'],
   admin: ['Admin panel', 'Manage campus moderation, users, roles, notices, and system settings.', ShieldCheck, 'Admin panel'],
 };
 function currentPage() {
@@ -54,6 +56,9 @@ function CampusApp() {
   const [boardVersion, setBoardVersion] = useState(0);
   const [site, setSite] = useState({ settings: { helplinePhone: '01824-501227', allowPhotoUploads: 'true', requireReportApproval: 'true', siteBanner: '', maintenanceMode: 'false' }, categories: itemCategories, notifications: [], content: [], mapOverrides: [] });
   const [siteVersion, setSiteVersion] = useState(0);
+  const [liveNotifications, setLiveNotifications] = useState([]);
+  const [notifVersion, setNotifVersion] = useState(0);
+  const [seenAt, setSeenAt] = useStored('campusly:notifications:seenAt:v1', 0, v => typeof v === 'number' && Number.isFinite(v));
   const [complaintStatus, setComplaintStatus] = useState({ pending: false, message: '', error: '' });
   const [buildingNotes, saveBuildingNotes] = useStored(storageKey('campusly:lpu:building-notes:v1'), {}, v => v && typeof v === 'object' && !Array.isArray(v) && Object.entries(v).every(([id, n]) => getBuilding(id) && n && typeof n.name === 'string' && typeof n.details === 'string'));
   const [notes, saveNotes, notesError] = useStored(storageKey('campusly:notes:v1'), [], v => Array.isArray(v) && v.every(n => n && typeof n.id === 'string' && typeof n.title === 'string' && typeof n.note === 'string'));
@@ -64,6 +69,11 @@ function CampusApp() {
   const [itemQuery, setItemQuery] = useState(''), [itemType, setItemType] = useState('All items'), [itemCategory, setItemCategory] = useState('All categories');
   const reports = [...board.mine, ...localReports];
   const allItems = [...localReports, ...board.items, ...seedItems];
+  const notificationFeed = buildNotificationFeed({ serverNotifications: liveNotifications, localReports, boardItems: board.items }).map(item => ({
+    ...item,
+    unread: !item.isExample && Number(item.created_at || 0) > seenAt,
+  }));
+  const unreadNotifications = notificationFeed.filter(item => item.unread).length;
   const selectedPlace = getPlace(selected) || getPlace('library');
   const directory = places.filter(p => matchesPlace(p, directoryQuery) && (directoryCategory === 'All' || p.category === directoryCategory));
   const directoryReference = referenceBlocks.filter(b => matchesReference(b, directoryQuery) && (directoryCategory === 'All' || b.category === directoryCategory));
@@ -92,6 +102,14 @@ function CampusApp() {
     }).catch(() => {});
     return () => controller.abort();
   }, [page, siteVersion]);
+  useEffect(() => {
+    if (auth.loading) return;
+    const controller = new AbortController();
+    accountRequest('/api/notifications', { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted && Array.isArray(data?.notifications)) setLiveNotifications(data.notifications);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [auth.loading, page, boardVersion, siteVersion, notifVersion]);
   function navigate(next) { setMobile(false); if (page === next) window.scrollTo({ top: 0, behavior: 'smooth' }); else location.hash = next; }
   function toggleSave(id) { const exists = saved.includes(id); saveSaved(exists ? saved.filter(x => x !== id) : [...saved, id]); setToast(exists ? 'Removed from saved places.' : 'Saved for your next campus day.'); }
   function selectPlace(id) { setSelectedReference(null); setSelected(id); setTo(id); setRoute(null); setRouteAttempted(false); }
@@ -135,6 +153,24 @@ function CampusApp() {
       setModal(current => current?.item === item ? { ...current, resolving: false, error: err.message } : current);
     }
   }
+  function openItemNotification(item) {
+    if (item.created_at && Number(item.created_at) > seenAt) setSeenAt(Number(item.created_at));
+    if (item.report_id) {
+      const target = [...reports, ...allItems].find(entry => entry.id === item.report_id);
+      if (target) {
+        setModal({ type: 'item', item: target });
+        return;
+      }
+      if (item.kind === 'report_status') { navigate('reports'); return; }
+      navigate('lost-found');
+      return;
+    }
+    if (item.kind === 'announcement') navigate('overview');
+  }
+  function markAllNotificationsRead() {
+    const latest = Math.max(Date.now(), ...notificationFeed.map(n => Number(n.created_at || 0)));
+    setSeenAt(latest);
+  }
   function search(e) { e.preventDefault(); if (query.trim()) setModal({ type: 'search', query: query.trim() }); }
   const placeProps = p => ({ key: p.id, place: p, saved: saved.includes(p.id), onSave: toggleSave, onOpen: openPlace, onDirections: directions });
   const openItem = item => setModal({ type: 'item', item });
@@ -148,11 +184,11 @@ function CampusApp() {
       <span className="nav-caption">YOUR CAMPUS</span>
       <nav aria-label="Main navigation">{['overview', 'map', 'lost-found', 'services'].map(id => { const Component = pageInfo[id][2]; return <a href={`#${id}`} key={id} className={`nav-item ${page === id ? 'active' : ''}`} aria-current={page === id ? 'page' : undefined}><Component size={19} /><span>{pageInfo[id][3]}</span>{id === 'lost-found' && <span className="nav-badge">{allItems.length}</span>}</a>; })}</nav>
       <span className="nav-caption second">YOUR SHORTCUTS</span>
-      <nav aria-label="Personal navigation">{['saved', 'reports', 'account'].map(id => { const Component = pageInfo[id][2]; return <a href={`#${id}`} key={id} className={`nav-item ${page === id ? 'active' : ''}`} aria-current={page === id ? 'page' : undefined}><Component size={19} /><span>{pageInfo[id][3]}</span>{id === 'saved' && saved.length > 0 && <span className="nav-badge">{saved.length}</span>}</a>; })}</nav>
+      <nav aria-label="Personal navigation">{['saved', 'reports', 'notifications', 'account'].map(id => { const Component = pageInfo[id][2]; return <a href={`#${id}`} key={id} className={`nav-item ${page === id ? 'active' : ''}`} aria-current={page === id ? 'page' : undefined}><Component size={19} /><span>{pageInfo[id][3]}</span>{id === 'saved' && saved.length > 0 && <span className="nav-badge">{saved.length}</span>}{id === 'notifications' && unreadNotifications > 0 && <span className="nav-badge">{unreadNotifications}</span>}</a>; })}</nav>
       <div className="sidebar-bottom"><div className="kindness-card"><HeartHandshake size={29} strokeWidth={1.5} /><h3>Make someone’s day.</h3><p>A found item. A small favour.<br />A campus that cares.</p><button onClick={() => report('Found')}>Report a found item<ArrowUpRight size={15} /></button></div><a href="#help" className={`nav-item help-link ${page === 'help' ? 'active' : ''}`}><CircleHelp size={19} /><span>Help & support</span><ArrowUpRight size={15} /></a><div className="sidebar-footer"><span className="status-dot" />Built for life at LPU</div></div>
     </aside>
     <main className="main-content">
-      <header className="topbar"><div className="topbar-left"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobile(true)}><Menu size={23} /></button><span className="topbar-breadcrumb">LPU Campus<ChevronRight size={14} /><strong>{pageInfo[page][3]}</strong></span></div><div className="topbar-actions"><form className="global-search" onSubmit={search}><Search size={18} /><input value={query} onChange={e => setQuery(e.target.value)} aria-label="Search campus places and items" placeholder="Search blocks, places, lost items…" /><kbd>↵</kbd></form><button className="icon-button" aria-label="About the campus map" onClick={() => setModal({ type: 'sources' })}><CircleHelp size={21} /></button><AccountButton onSignIn={() => { if (page === 'account') window.scrollTo({ top: 0, behavior: 'smooth' }); else setModal({ type: 'auth' }); }} onNavigate={navigate} /></div></header>
+      <header className="topbar"><div className="topbar-left"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobile(true)}><Menu size={23} /></button><span className="topbar-breadcrumb">LPU Campus<ChevronRight size={14} /><strong>{pageInfo[page][3]}</strong></span></div><div className="topbar-actions"><form className="global-search" onSubmit={search}><Search size={18} /><input value={query} onChange={e => setQuery(e.target.value)} aria-label="Search campus places and items" placeholder="Search blocks, places, lost items…" /><kbd>↵</kbd></form><NotificationBell notifications={notificationFeed} unreadCount={unreadNotifications} onMarkAllRead={markAllNotificationsRead} onSelectNotification={openItemNotification} onOpenPage={() => navigate('notifications')} onRefresh={() => setNotifVersion(v => v + 1)} isSignedIn={Boolean(auth.user)} /><button className="icon-button" aria-label="About the campus map" onClick={() => setModal({ type: 'sources' })}><CircleHelp size={21} /></button><AccountButton onSignIn={() => { if (page === 'account') window.scrollTo({ top: 0, behavior: 'smooth' }); else setModal({ type: 'auth' }); }} onNavigate={navigate} /></div></header>
       <div className="page-content"><div className="page-heading"><div>{page !== 'admin' && <span className="eyebrow heading-eyebrow">LOVELY PROFESSIONAL UNIVERSITY</span>}<h1>{title}</h1><p>{subtitle}</p></div><div className="page-heading-action">{page === 'overview' ? <span className="location-tag"><MapPin size={15} />Phagwara, Punjab</span> : page === 'lost-found' || page === 'reports' ? <Action onClick={() => report('Lost')}><Plus size={16} />Report an item</Action> : null}</div></div>
       {boardError && (page === 'lost-found' || (page === 'reports' && auth.user)) && <div className="storage-error" role="status">{boardError} <button className="text-link" onClick={() => setBoardVersion(current => current + 1)}>Try again</button></div>}
       {(savedError || reportsError || notesError) && <div className="storage-error" role="alert">{savedError || reportsError || notesError}</div>}
@@ -181,6 +217,8 @@ function CampusApp() {
       {page === 'saved' && (saved.length ? <div className="places-grid">{places.filter(p => saved.includes(p.id)).map(p => <PlaceCard {...placeProps(p)} />)}</div> : <Empty icon={Bookmark} title="Your favourites start here." action={<Action onClick={() => navigate('services')}>Explore campus places<ArrowRight size={16} /></Action>}>Save the places you use most. They’ll be here next time you visit.</Empty>)}
 
       {page === 'reports' && <><div className="section-heading"><div><h2>Your item reports<span className="small-pill">{reports.length}</span></h2><p>Submitted reports follow your account. Private reports stay in this browser.</p></div></div>{reports.length ? <div className="items-grid">{reports.map(i => <ItemCard key={i.id} item={i} onOpen={openItem} />)}</div> : <Empty icon={FileText} title="Nothing to keep track of. Yet.">Save an item report to see it here.</Empty>}<section className="notes-section"><div className="section-heading"><div><h2>Recovery notes</h2><p>Details saved for your follow-up. Campus staff have not received these notes.</p></div></div>{notes.length ? <div className="notes-list">{notes.map(n => <article className="note-card" key={n.id}><span className="tile-icon sage"><FileText size={21} /></span><div><h3>{n.title}</h3><p>{n.note}</p><span className="eyebrow">SAVED ON YOUR DEVICE</span></div></article>)}</div> : <p className="quiet-text">No recovery notes saved yet.</p>}</section></>}
+
+      {page === 'notifications' && <NotificationsPage notifications={notificationFeed} unreadCount={unreadNotifications} onMarkAllRead={markAllNotificationsRead} onSelectNotification={openItemNotification} onNavigate={navigate} isSignedIn={Boolean(auth.user)} />}
 
       {page === 'admin' && <AdminPanel onSignIn={() => setModal({ type: 'auth' })} categories={site.categories} onSiteChange={() => setSiteVersion(v => v + 1)} />}
 

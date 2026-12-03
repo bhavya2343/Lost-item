@@ -30,7 +30,7 @@ test('Postgres adapter initializes Supabase schema, translates queries, and repo
   assert.equal(calls[0].sql, POSTGRES_SCHEMA);
   const row = await db.get('SELECT * FROM users WHERE id = ?', 'u1');
   assert.equal(row.email, 'a@gmail.com');
-  assert.equal(calls[1].sql, 'SELECT * FROM users WHERE id = $1');
+  assert.ok(calls.some(c => c.sql === 'SELECT * FROM users WHERE id = $1'));
   const res = await db.run('UPDATE users SET suspended = ? WHERE id = ?', 1, 'u1');
   assert.equal(res.changes, 2);
   const stats = await db.getStats();
