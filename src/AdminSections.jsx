@@ -645,8 +645,9 @@ export function DatabaseSection() {
         <>
           {feedback && <p className="admin-notice" role="status">{feedback}</p>}
           <div className="admin-kpi-grid compact">
+            <div className="admin-kpi-card lavender"><span>Database engine</span><strong>{data.engine === 'postgres' ? 'Supabase Postgres' : 'SQLite'}</strong></div>
             <div className="admin-kpi-card sage"><span>Integrity check</span><strong>{data.integrity}</strong></div>
-            <div className="admin-kpi-card blue"><span>DB file size</span><strong>{data.fileSizeBytes != null ? `${(data.fileSizeBytes / 1024).toFixed(1)} KB` : 'In memory'}</strong></div>
+            <div className="admin-kpi-card blue"><span>DB size</span><strong>{data.fileSizeBytes != null ? (data.fileSizeBytes >= 1024 * 1024 ? `${(data.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB` : `${(data.fileSizeBytes / 1024).toFixed(1)} KB`) : 'In memory'}</strong></div>
           </div>
           <div className="admin-row-actions" style={{ marginBottom: 16 }}>
             <a className="button primary" href="/api/admin/database/backup"><Download size={16} /> Download JSON backup</a>
@@ -654,7 +655,7 @@ export function DatabaseSection() {
           </div>
           <div className="admin-table-wrap">
             <table className="admin-table">
-              <thead><tr><th>SQLite Table</th><th>Rows</th></tr></thead>
+              <thead><tr><th>Table ({data.engine === 'postgres' ? 'Postgres' : 'SQLite'})</th><th>Rows</th></tr></thead>
               <tbody>{Object.entries(data.counts).map(([table, count]) => <tr key={table}><td><code>{table}</code></td><td>{count}</td></tr>)}</tbody>
             </table>
           </div>
@@ -704,7 +705,7 @@ export function SettingsSection({ mode, onSiteChange }) {
       {mode === 'security' && data?.securityInfo && (
         <div className="admin-subcard" style={{ marginBottom: 16 }}>
           <h3>Server security status</h3>
-          <p>Google OAuth: <strong>{data.securityInfo.googleAuthEnabled ? 'Enabled' : 'Pending'}</strong> · Secure cookies: <strong>{data.securityInfo.secureCookies ? 'Yes (HTTPS)' : 'Local HTTP'}</strong> · Env admins: <strong>{data.securityInfo.envAdminCount}</strong></p>
+          <p>Google OAuth: <strong>{data.securityInfo.googleAuthEnabled ? 'Enabled' : 'Pending'}</strong> · Database: <strong>{data.securityInfo.databaseEngine === 'postgres' ? 'Supabase Postgres' : 'SQLite'}</strong> · Secure cookies: <strong>{data.securityInfo.secureCookies ? 'Yes (HTTPS)' : 'Local HTTP'}</strong> · Env admins: <strong>{data.securityInfo.envAdminCount}</strong></p>
           <small className="quiet-text">Allowed origins: {data.securityInfo.allowedOrigins.join(', ')}</small>
         </div>
       )}
