@@ -7,9 +7,14 @@ import { createAuthService, LOCAL_ORIGINS } from './auth.mjs';
 if (existsSync('.env.local')) process.loadEnvFile('.env.local');
 const port = Number(process.env.PORT || 5173);
 const root = resolve('dist');
-const service = createAuthService({ clientId: process.env.GOOGLE_CLIENT_ID || '', origins: process.env.AUTH_ORIGINS ? process.env.AUTH_ORIGINS.split(',').map(value => value.trim()) : LOCAL_ORIGINS, databasePath: resolve(process.env.AUTH_DATABASE_PATH || 'server/data/accounts.sqlite') });
+const service = createAuthService({ clientId: process.env.GOOGLE_CLIENT_ID || '', adminEmails: process.env.ADMIN_EMAILS || '', origins: process.env.AUTH_ORIGINS ? process.env.AUTH_ORIGINS.split(',').map(value => value.trim()) : LOCAL_ORIGINS, databasePath: resolve(process.env.AUTH_DATABASE_PATH || 'server/data/accounts.sqlite') });
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
 const server = createServer(async (request, response) => {
+  if (request.method === 'GET' && (request.url || '').split('?')[0] === '/api/health') {
+    response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    response.end(JSON.stringify({ ok: true }));
+    return;
+  }
   if (await service.handle(request, response)) return;
   if (!['GET', 'HEAD'].includes(request.method)) { response.writeHead(405); response.end(); return; }
   try {

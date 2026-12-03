@@ -157,3 +157,69 @@ test('accounts and sessions survive reopening the SQLite store', async t => {
     await rmdir(directory);
   }
 });
+
+test('only an authorized admin can publish or hide a signed-in report and its photo', async t => {
+  const claims = {};
+  const app = await fixture(t, { claims, service: { adminEmails: ' Admin@Example.test ' } });
+  async function signIn(identity) {
+    Object.assign(claims, identity);
+    const response = await app.login(await app.challenge());
+    assert.equal(response.status, 200);
+    const { user, csrfToken } = await response.json();
+    const headers = { Cookie: firstCookie(response), 'X-CSRF-Token': csrfToken, 'Content-Type': 'application/json' };
+    return { user, get: path => app.request(path, { headers }), post: (path, body, extra = {}) =>
+      app.request(path, { method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify(body) }) };
+  }
+
+  const reporter = await signIn({ sub: 'reporter', email: 'student@example.test', hd: 'example.test' });
+  const outsider = await signIn({ sub: 'outsider', email: 'admin@example.test', hd: undefined });
+  const admin = await signIn({ sub: 'moderator', email: 'admin@example.test', hd: 'example.test' });
+  assert.equal(reporter.user.isAdmin, false);
+  assert.equal(outsider.user.isAdmin, false);
+  assert.equal(admin.user.isAdmin, true);
+  assert.equal((await app.request('/api/admin/reports')).status, 401);
+  assert.equal((await outsider.get('/api/admin/reports')).status, 403);
+
+  const photo = Buffer.from([255, 216, 255, 255, 217]);
+  const item = { id: crypto.randomUUID(), type: 'Lost', title: 'Blue water bottle',
+    description: 'Blue steel bottle with a white lid.', category: 'Everyday essentials',
+    location: 'library', date: '2025-12-01', photo: `data:image/jpeg;base64,${photo.toString('base64')}` };
+  assert.equal((await app.request('/api/reports', { method: 'POST' })).status, 401);
+  assert.equal((await reporter.post('/api/reports', { ...item, date: '2025-02-30' })).status, 400);
+  const created = await reporter.post('/api/reports', { ...item, status: 'approved', owner_id: admin.user.id });
+  assert.equal(created.status, 201);
+  const { report } = await created.json();
+  assert.equal(report.status, 'pending');
+  assert.equal((await reporter.post('/api/reports', item)).status, 201);
+  const mine = (await (await reporter.get('/api/reports')).json()).mine;
+  assert.deepEqual(mine.map(row => row.id), [item.id]);
+  assert.deepEqual((await (await app.request('/api/reports')).json()).items, []);
+  assert.equal((await app.request(report.photo)).status, 404);
+  assert.equal((await outsider.get(report.photo)).status, 404);
+  assert.equal((await admin.get(report.photo)).status, 200);
+  assert.deepEqual(Buffer.from(await (await reporter.get(report.photo)).arrayBuffer()), photo);
+
+  const reviewPath = `/api/admin/reports/${item.id}`;
+  const approval = { status: 'approved', previousStatus: 'pending' };
+  assert.equal((await outsider.post(reviewPath, approval)).status, 403);
+  assert.equal((await admin.post(reviewPath, approval, { 'X-CSRF-Token': 'incorrect' })).status, 403);
+  assert.equal((await admin.post(reviewPath, approval, { Origin: 'https://wrong.example' })).status, 403);
+  const queue = (await (await admin.get('/api/admin/reports')).json()).reports;
+  assert.deepEqual(queue.map(row => row.status), ['pending']);
+  assert.equal((await admin.post(reviewPath, approval)).status, 200);
+  assert.equal((await admin.post(reviewPath, { status: 'hidden', previousStatus: 'pending' })).status, 409);
+  const publicList = await (await app.request('/api/reports')).json();
+  assert.deepEqual(publicList.items.map(row => row.id), [item.id]);
+  assert.doesNotMatch(JSON.stringify(publicList), /student@example|owner_id/);
+  assert.equal((await app.request(report.photo)).status, 200);
+
+  assert.equal((await admin.post(reviewPath, { status: 'hidden', previousStatus: 'approved' })).status, 200);
+  assert.deepEqual((await (await app.request('/api/reports')).json()).items, []);
+  assert.equal((await app.request(report.photo)).status, 404);
+  assert.equal((await admin.post(reviewPath, { status: 'approved', previousStatus: 'hidden' })).status, 200);
+  const reunitePath = `/api/reports/${item.id}/reunite`;
+  assert.equal((await outsider.post(reunitePath, {})).status, 404);
+  assert.equal((await reporter.post(reunitePath, {})).status, 200);
+  assert.deepEqual((await (await app.request('/api/reports')).json()).items, []);
+  assert.equal((await admin.post(reviewPath, { status: 'hidden', previousStatus: 'approved' })).status, 409);
+});

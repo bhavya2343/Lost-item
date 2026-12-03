@@ -4,8 +4,8 @@ const AuthContext = createContext(null);
 
 export async function accountRequest(path, options = {}) {
   const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store', ...options });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'The account service is unavailable. Please try again.');
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw Object.assign(new Error(data?.error || 'Campusly could not connect to the server. Please try again.'), { status: response.status });
   return data;
 }
 
@@ -26,6 +26,12 @@ export function AuthProvider({ children }) {
   }, []);
   useEffect(() => { const controller = new AbortController(); void refresh(controller.signal); return () => controller.abort(); }, [refresh]);
 
+  const sessionRequest = useCallback((path, payload) => accountRequest(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfRef.current || '' },
+    body: JSON.stringify(payload),
+  }), []);
+
   async function signIn(credential, csrfToken) {
     if (pendingRef.current) throw new Error('A sign-in is already in progress.');
     pendingRef.current = true; setPending(true); setError('');
@@ -44,7 +50,7 @@ export function AuthProvider({ children }) {
     } catch { setError('Sign-out could not complete. Please try again.'); }
     finally { pendingRef.current = false; setPending(false); }
   }
-  return <AuthContext.Provider value={{ user, configuration, loading, pending, error, refresh, signIn, signOut }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, configuration, loading, pending, error, refresh, signIn, signOut, sessionRequest }}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

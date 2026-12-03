@@ -44,9 +44,10 @@ function PlaceCard({ place, saved, onSave, onOpen, onDirections }) {
 }
 
 function ItemCard({ item, onOpen, small = false }) {
+  const label = item.sample ? 'Example listing' : item.shared ? (item.resolved ? 'Closed' : { pending: 'In review', hidden: 'Hidden', approved: 'Published' }[item.status]) : 'Your report';
   return <button className={`item-card ${small ? 'small' : ''}`} onClick={() => onOpen(item)}>
-    <div className={`item-image ${item.color || 'sage'}`}>{item.photo ? <img src={item.photo} alt={item.title} /> : <ItemArt kind={item.art || (item.category === 'Electronics' ? 'headphones' : item.category === 'Keys & cards' ? 'keys' : 'backpack')} />}<span className={`item-status ${item.type.toLowerCase()}`}>{item.resolved ? 'Reunited' : item.type}</span></div>
-    <div className="item-card-content"><h3>{item.title}</h3><p><MapPin size={13} />{itemLocation(item)}</p><span className="item-date">{formatDate(item.date)}<span>{item.sample ? 'Example listing' : 'Your report'}</span></span></div>
+    <div className={`item-image ${item.color || 'sage'}`}>{item.photo ? <img loading="lazy" src={item.photo} alt={item.title} /> : <ItemArt kind={item.art || (item.category === 'Electronics' ? 'headphones' : item.category === 'Keys & cards' ? 'keys' : 'backpack')} />}<span className={`item-status ${item.type.toLowerCase()}`}>{item.resolved ? 'Reunited' : item.type}</span></div>
+    <div className="item-card-content"><h3>{item.title}</h3><p><MapPin size={13} />{itemLocation(item)}</p><span className="item-date">{formatDate(item.date)}<span>{label}</span></span></div>
   </button>;
 }
 
@@ -61,12 +62,37 @@ async function readPhoto(file) {
   return canvas.toDataURL('image/jpeg', .78);
 }
 
-function ReportForm({ initialType = 'Lost', onSubmit }) {
+function ReportForm({ initialType = 'Lost', shared = false, onSubmit }) {
   const [type, setType] = useState(initialType);
   const [photo, setPhoto] = useState('');
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState(false);
-  return <form onSubmit={e => { e.preventDefault(); const data = new FormData(e.currentTarget); const title = data.get('title').trim(); const description = data.get('description').trim(); if (title.length < 3 || description.length < 10) { setError('Add an item name with at least 3 characters and a description with at least 10.'); return; } onSubmit({ id: crypto.randomUUID(), campusVersion: 'lpu-v1', title, description, category: data.get('category'), location: data.get('location'), date: data.get('date'), type, photo, color: type === 'Found' ? 'sage' : 'peach' }); }}>
+  const [submitting, setSubmitting] = useState(false);
+  const id = useRef(null);
+  async function submit(event) {
+    event.preventDefault();
+    if (uploading || submitting) return;
+    const data = new FormData(event.currentTarget);
+    const title = data.get('title').trim();
+    const description = data.get('description').trim();
+    if (title.length < 3 || description.length < 10) {
+      setError('Add an item name with at least 3 characters and a description with at least 10.');
+      return;
+    }
+    id.current ??= crypto.randomUUID();
+    setError('');
+    setSubmitting(true);
+    try {
+      await onSubmit({ id: id.current, campusVersion: 'lpu-v1', title, description,
+        category: data.get('category'), location: data.get('location'), date: data.get('date'),
+        type, photo, color: type === 'Found' ? 'sage' : 'peach' });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+  return <form onSubmit={submit}>
     <p className="form-intro">{type === 'Lost' ? 'Tell us what you’re looking for. Every detail helps.' : 'Found something? Help it find its way home.'}</p>
     <div className="segmented"><button type="button" className={type === 'Lost' ? 'active' : ''} onClick={() => setType('Lost')}>I lost something</button><button type="button" className={type === 'Found' ? 'active' : ''} onClick={() => setType('Found')}>I found something</button></div>
     <label className="form-field">Item name<input name="title" placeholder="e.g. Blue backpack" minLength={3} maxLength={70} required /></label>
@@ -75,8 +101,8 @@ function ReportForm({ initialType = 'Lost', onSubmit }) {
     <label className="form-field">A few helpful details<textarea name="description" rows={4} placeholder="Colour, brand, and where you last saw it. Keep personal information out of the description." minLength={10} maxLength={1000} required /></label>
     <label className="upload-field"><Upload size={19} /><span>{uploading ? 'Preparing your photo…' : photo ? 'Photo added — choose a different one' : 'Add a photo (optional)'}<small>JPG, PNG, or WebP · up to 5 MB</small></span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={async e => { const file = e.target.files?.[0]; if (!file) return; setUploading(true); setError(''); try { setPhoto(await readPhoto(file)); } catch (err) { setError(err.message); } finally { setUploading(false); } }} /></label>
     {photo && <img className="photo-preview" src={photo} alt="Your selected item" />}{error && <p className="form-error" role="alert">{error}</p>}
-    <div className="preview-note"><ShieldCheck size={16} /><span>Preview: this report is saved on your device. It is not sent to campus staff.</span></div>
-    <Action type="submit" disabled={uploading} className="full-width">Save report<ArrowRight size={16} /></Action>
+    <div className="preview-note"><ShieldCheck size={16} /><span>{shared ? 'An admin will review your report. Its details and photo will be public if approved.' : 'This report will be saved in this browser for your own reference.'}</span></div>
+    <Action type="submit" disabled={uploading || submitting} className="full-width">{submitting ? 'Saving…' : shared ? 'Submit for review' : 'Save report'}<ArrowRight size={16} /></Action>
   </form>;
 }
 

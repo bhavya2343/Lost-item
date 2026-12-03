@@ -1,0 +1,9 @@
+.git
+.env
+.env.*
+!.env.example
+.npm-cache
+artifacts
+dist
+node_modules
+server/data

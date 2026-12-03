@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { OAuth2Client } from 'google-auth-library';
+import { createReportRoutes } from './reports.mjs';
 
 const SESSION_LIFETIME = 7 * 24 * 60 * 60 * 1000;
 const CHALLENGE_LIFETIME = 10 * 60 * 1000;
@@ -39,15 +40,19 @@ function cookies(request) {
   return result;
 }
 
-async function jsonBody(request) {
+async function jsonBody(request, limit = 16 * 1024) {
   if (!/^application\/json(?:;|$)/i.test(request.headers['content-type'] || '')) throw Object.assign(new Error('Expected a JSON request.'), { status: 415 });
-  let body = '', size = 0;
-  for await (const chunk of request) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > 16 * 1024) throw Object.assign(new Error('Sign-in request is too large.'), { status: 413 });
-    body += chunk;
+    if (size > limit) {
+      request.resume();
+      throw Object.assign(new Error('Request is too large.'), { status: 413 });
+    }
+    chunks.push(chunk);
   }
-  try { return JSON.parse(body); } catch { throw Object.assign(new Error('Invalid sign-in request.'), { status: 400 }); }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw Object.assign(new Error('Invalid JSON request.'), { status: 400 }); }
 }
 
 function profilePicture(value) {
@@ -57,9 +62,10 @@ function profilePicture(value) {
   } catch { return null; }
 }
 
-export function createAuthService({ clientId = '', origins = LOCAL_ORIGINS, databasePath = resolve('server/data/accounts.sqlite'), verifyToken, now = Date.now } = {}) {
+export function createAuthService({ clientId = '', origins = LOCAL_ORIGINS, databasePath = resolve('server/data/accounts.sqlite'), adminEmails = '', verifyToken, now = Date.now } = {}) {
   clientId = clientId.trim();
   const enabled = validClientId(clientId);
+  const adminAddresses = new Set(adminEmails.split(',').map(email => email.trim().toLowerCase()).filter(Boolean));
   const allowedOrigins = new Set(origins.map(origin => {
     const url = new URL(origin.trim());
     if (url.origin !== origin.trim()) throw new Error('AUTH_ORIGINS must contain origins without paths or trailing slashes.');
@@ -86,7 +92,13 @@ export function createAuthService({ clientId = '', origins = LOCAL_ORIGINS, data
     CREATE TABLE IF NOT EXISTS login_challenges (
       token_hash TEXT PRIMARY KEY, csrf_hash TEXT NOT NULL,
       nonce TEXT NOT NULL, expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS google_workspace_accounts (
+      user_id TEXT PRIMARY KEY REFERENCES users(id), email TEXT NOT NULL
     );`);
+  const workspaceEmail = db.prepare('SELECT email FROM google_workspace_accounts WHERE user_id = ?');
+  const setWorkspaceEmail = db.prepare('INSERT INTO google_workspace_accounts VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET email = excluded.email');
+  const clearWorkspaceEmail = db.prepare('DELETE FROM google_workspace_accounts WHERE user_id = ?');
   const verify = verifyToken || createGoogleVerifier(clientId);
   const attempts = new Map();
   const cookie = (name, value, seconds) => `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${secure ? '; Secure' : ''}`;
@@ -101,7 +113,14 @@ export function createAuthService({ clientId = '', origins = LOCAL_ORIGINS, data
       FROM sessions JOIN users ON users.id = sessions.user_id
       WHERE token_hash = ? AND expires_at > ?`).get(digest(token), now()) || null;
   }
-  const publicUser = user => ({ id: user.id, name: user.name, email: user.email, picture: user.picture, joinedAt: new Date(user.created_at).toISOString(), provider: 'google' });
+  function isAdmin(user) {
+    const email = user?.email.toLowerCase();
+    // Google is authoritative for Gmail and for Workspace identities with a verified hosted-domain claim.
+    return enabled && adminAddresses.has(email) && (email.endsWith('@gmail.com') || workspaceEmail.get(user.id)?.email === email);
+  }
+  const validCsrf = (session, request) => equal(session?.csrf_token, request.headers['x-csrf-token']);
+  const publicUser = user => ({ id: user.id, name: user.name, email: user.email, picture: user.picture, joinedAt: new Date(user.created_at).toISOString(), provider: 'google', isAdmin: isAdmin(user) });
+  const reports = createReportRoutes({ db, enabled: enabled && adminAddresses.size > 0, getSession, isAdmin, validCsrf, send, jsonBody, now });
   function rateLimited(request) {
     const key = request.socket.remoteAddress || 'local';
     const time = now(), previous = attempts.get(key);
@@ -113,10 +132,12 @@ export function createAuthService({ clientId = '', origins = LOCAL_ORIGINS, data
 
   async function handle(request, response, next) {
     const path = (request.url || '').split('?')[0];
-    if (!path.startsWith('/api/auth/')) { if (next) next(); return false; }
+    const reportPath = path === '/api/reports' || path.startsWith('/api/reports/') || path.startsWith('/api/admin/');
+    if (!path.startsWith('/api/auth/') && !reportPath) { if (next) next(); return false; }
     try {
       if (!allowedHosts.has(request.headers.host)) { send(response, 403, { error: 'This address is not enabled for accounts.' }); return true; }
-      if (request.method === 'POST' && !allowedOrigins.has(request.headers.origin)) { send(response, 403, { error: 'This sign-in request came from an unexpected website.' }); return true; }
+      if (request.method === 'POST' && !allowedOrigins.has(request.headers.origin)) { send(response, 403, { error: 'This request came from an unexpected website.' }); return true; }
+      if (reportPath) { await reports(request, response, path); return true; }
       if (request.method === 'GET' && path === '/api/auth/config') {
         send(response, 200, { enabled, clientId: enabled ? clientId : null }); return true;
       }
@@ -158,6 +179,8 @@ export function createAuthService({ clientId = '', origins = LOCAL_ORIGINS, data
           ON CONFLICT(google_sub) DO UPDATE SET name=excluded.name, email=excluded.email,
           picture=excluded.picture, last_login_at=excluded.last_login_at`).run(randomUUID(), payload.sub, name, payload.email, profilePicture(payload.picture), time, time);
         const user = db.prepare('SELECT * FROM users WHERE google_sub = ?').get(payload.sub);
+        if (typeof payload.hd === 'string' && payload.hd.trim()) setWorkspaceEmail.run(user.id, user.email.toLowerCase());
+        else clearWorkspaceEmail.run(user.id);
         const previous = getSession(request);
         if (previous) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(previous.token_hash);
         const sessionToken = randomToken(), sessionCsrf = randomToken();
@@ -166,7 +189,7 @@ export function createAuthService({ clientId = '', origins = LOCAL_ORIGINS, data
       }
       if (request.method === 'POST' && path === '/api/auth/logout') {
         const session = getSession(request);
-        if (session && !equal(session.csrf_token, request.headers['x-csrf-token'])) { send(response, 403, { error: 'Please refresh the page and try signing out again.' }); return true; }
+        if (session && !validCsrf(session, request)) { send(response, 403, { error: 'Please refresh the page and try signing out again.' }); return true; }
         if (session) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(session.token_hash);
         send(response, 200, { user: null }, [cookie(sessionCookie, '', 0), cookie(challengeCookie, '', 0)]); return true;
       }

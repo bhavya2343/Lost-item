@@ -23,13 +23,17 @@ To run the browser checks, keep the dev server running, install Google Chrome, a
 
 ## Google accounts
 
-The website includes a Google sign-in dialog, a profile page, an account menu, and sign-out. Google tokens are verified on the server using `google-auth-library`; accounts and hashed sessions persist in SQLite. Sessions use HttpOnly, SameSite cookies, origin validation, CSRF protection, and a single-use nonce challenge. HTTPS origins also use Secure cookies.
+The website includes a Google sign-in dialog, a profile page, an account menu, and sign-out. The server verifies Google tokens using `google-auth-library` and stores accounts and hashed sessions in SQLite. Sessions use HttpOnly, SameSite cookies, origin validation, CSRF protection, and a single-use nonce challenge. HTTPS origins also use Secure cookies.
 
 Follow [GOOGLE_SIGN_IN_SETUP.md](GOOGLE_SIGN_IN_SETUP.md) to create your Google OAuth Web client and add its public ID to `.env.local`. Google sign-in stays disabled until the client ID is configured. No client secret is required for this Identity Services flow.
 
-`npm run dev` and `npm run preview` include the account API. To run the built app and its account server, use `npm run build` followed by `npm start`. Serving only the static `dist` directory does not provide authentication.
+`npm run dev` and `npm run preview` include the account and report APIs. To run the built app and APIs, use `npm run build` followed by `npm start`.
 
-Saved places, reports, recovery notes, and building labels have separate browser storage keys for each verified account. Existing guest records stay in the signed-out view. These campus records are still browser-local and do not sync across devices. The server database stores account profiles and hashed sessions, not campus item reports.
+## Admin panel
+
+Set `ADMIN_EMAILS` on the server and sign in with an allowed Gmail or Google Workspace account. Open **Admin panel** from the account menu or visit `/#admin`. Open a pending report to read its details and photo, then approve it for the public board or hide it. Use the **Published**, **Hidden**, and **Reunited** filters to find earlier reports.
+
+If you use GitHub Pages, deploy the full app on a Node.js host for Google sign-in and moderation. GitHub can remain the source repository. The [setup guide](GOOGLE_SIGN_IN_SETUP.md) covers the hosting and account settings.
 
 ## Features
 
@@ -66,11 +70,11 @@ The [user-supplied LPU virtual tour](https://iviewd.com/lpu2/) informs the visua
 
 ## Reports and persistence
 
-The Google account backend stores verified profiles and sessions. Campus reports, photos, notes, and bookmarks stay in localStorage in this browser, separately for each account or guest. Example item listings are clearly labeled. Reports and recovery notes are not sent to campus staff or other students.
+When moderation is configured, signed-in users can submit reports for review. Reports and their photos are stored in SQLite. Approved, active reports appear on the public board without the reporter’s account details. Owners can see their review status in **My reports** and mark recovered items as reunited.
 
-Older reports are preserved with their original 'Earlier demo' location labels. Their map action is disabled so a fictional location is not silently assigned to a real LPU pin. New reports carry the `lpu-v1` campus version. LPU bookmarks use a separate storage key.
+Guest reports, previously saved local reports, recovery notes, and bookmarks stay in the current browser. Example listings are labeled. Older reports retain their original “Earlier demo” location labels. Newly submitted reports use the `lpu-v1` campus version.
 
-A campus-wide rollout needs a shared reports database, university membership verification, ownership checks, and moderation, plus university verification of locations and access. Signing in with Google identifies a Google account; it does not verify LPU enrollment.
+Google sign-in identifies a Google account. A campus rollout would need a way to verify LPU enrollment if membership is required.
 
 ## Implementation
 
